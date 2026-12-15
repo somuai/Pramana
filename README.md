@@ -1,58 +1,150 @@
-# Pramana — Enterprise Multilingual Hybrid RAG & Generative UI Assistant
+# Pramana — Enterprise Multilingual Hybrid RAG, Generative UI & Voice Assistant
 
-**Pramana** is a production-grade Enterprise AI Knowledge Assistant featuring **PostgreSQL 17 (`pgvector` `halfvec(384)` HNSW + `'simple'`/`pg_trgm` Indic search)**, **ONNX CPU dynamic micro-batching**, **corpus-versioned two-tier Redis caching**, **two-stage hallucination control**, **single-pass OpenUI Lang streaming**, and **multilingual voice (English, Hindi, Bengali)**—bootable on a CPU-only laptop via a single `docker compose up --build`.
+**Pramana** is an enterprise AI knowledge workspace built on **PostgreSQL 17 (`pgvector` `halfvec(384)` HNSW + `'simple'`/`pg_trgm` Indic search)**, **ONNX CPU dynamic micro-batching**, **corpus-versioned two-tier Redis caching with identifier guards**, **two-stage hallucination control**, **single-pass OpenUI Lang streaming**, and **multilingual voice (`EN` / `HI` / `BN`)**. Every component—database migrations, ONNX embeddings and reranker weights, FastAPI backend, Redis cache/rate limiter, and Vite frontend—boots locally on a **CPU-only laptop** via a single `docker compose up --build` command.
 
-![Pramana Workspace](./docs/screenshots/pramana_workspace_1440.png)
+![Pramana 3-Pane Light Editorial Workspace](./docs/screenshots/pramana_workspace_1440.png)
 
 ---
 
-## Key Capabilities
+## Architecture Overview
 
-- **Multilingual Hybrid RAG (`EN` / `HI` / `BN`):** Concurrent dense `halfvec(384)` HNSW + `'simple'` FTS + `pg_trgm` trigram retrieval fused via RRF ($k=60$) and reranked by `jinaai/jina-reranker-v2-base-multilingual` (ONNX CPU). Filtered queries run `SET LOCAL hnsw.iterative_scan = relaxed_order;` inside PostgreSQL transactions, and startup fails fast if `chunks.embedding` dimensions mismatch.
-- **Latency & Concurrency Engineering:** `AsyncDynamicBatcher` (`EMBED_MAX_BATCH_SIZE=16`, `RERANK_MAX_BATCH_SIZE=64`, `MAX_WAIT_MS=15`) + Two-Tier Redis Cache (`v{corpus_version}:{lang}:` exact pre-embed + `>= 0.96` semantic post-embed) with atomic `corpus_version++` invalidation on document upload/delete.
-- **Two-Stage Grounding & Enterprise `LLMGateway`:**
-  - **Stage 1:** Pre-LLM cross-encoder abstention gate (`ABSTENTION_THRESHOLD=0.45`) short-circuiting unanswerable queries at `$0.00`.
-  - **Stage 2:** Single-pass OpenUI Lang streaming (`AnswerProse`, `ComparisonTable`, `MetricGrid`, `PolicyChecklist`, `AbstentionCallout`) + inline `[doc_name, p. X]` verification stripping fabricated citations.
-  - **Providers:** `bedrock` (`us.amazon.nova-2-lite-v1:0` over IAM/PrivateLink), `gemini` (`gemini-3.5-flash-lite` via `google-genai >= 3.8.0` Interactions API + `gemini-4-hydrogen` eval judge), and `mock` (`LLM_PROVIDER=auto` selects `bedrock -> gemini -> mock`, failing fast if an explicit cloud provider lacks credentials).
-- **Parallel Multilingual Voice:** Lazy-loaded `faster-whisper` (`small`, `int8`, Silero VAD with direct PyAV float32 resampling; `PRELOAD_STT=false`) + parallel clause-boundary `edge-tts` (`en-IN-NeerjaNeural`, `hi-IN-SwaraNeural`, `bn-IN-TanishaaNeural`) over `/ws/chat` with instant `barge_in` cancellation.
-- **Multi-Turn Chat History & Query Rewriting:** Persistent PostgreSQL `chat_sessions` + `chat_messages` with history-aware standalone query contextualization (`backend/app/retrieval/contextualizer.py`) and recent-chats rail (`Recent Chats`)—never leaking prior assistant prose as factual evidence.
-- **Full In-App PDF/TXT Reader & 300+ Page Needle Retrieval:** Inline document streaming (`GET /api/documents/{id}/file`) powering slide-over `#page=N` PDF inspection, `batch_size=64` vectorized ingestion, exact policy/control-ID needle lexical boosting (`AC-2(1)`, `SC-7(4)`, `SEC01-BP01`), `chunk_index ± 1` sibling context expansion, and needle-safe Tier-2 semantic cache bypassing (tested on 1,775 real pages: `wellarchitected-framework.pdf` `1,136p`, `NIST.SP.800-53r5.pdf` `492p`, `RIL-Integrated-Annual-Report-2025-26.pdf` `147p`).
+Pramana separates retrieval correctness, latency optimization, and single-pass UI/audio generation behind an async FastAPI core (`backend/app/main.py`) with end-to-end `X-Request-ID` tracing and OpenTelemetry instrumentation (`backend/app/core/logging.py`).
+
+![Pramana High-Level System Topology](./docs/diagrams/system-topology.svg)
+
+*Full interactive diagrams—System Topology, Six-Stage Evidence & Voice Funnel, and PostgreSQL 17 Schema ERD—live in [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md).*
+
+---
+
+## Core Engineering Design
+
+- **Multilingual Hybrid Search & 300+ Page Needle Retrieval (`backend/app/retrieval/hybrid.py`):**
+  - Runs dense `halfvec(384)` HNSW (`m=16, ef_construction=64`, `SET LOCAL hnsw.iterative_scan = relaxed_order;` on filtered scans) and lexical PostgreSQL `'simple'` FTS + `GIN (content gin_trgm_ops)` queries concurrently over `asyncpg`. `'english'` FTS is never used so Devanagari and Bengali UTF-8 tokens stay uncorrupted; `NFC` Unicode normalization is applied identically at ingest and query time.
+  - Fuses top-25 dense and top-25 lexical candidates using Reciprocal Rank Fusion (`k=60`), boosting exact policy/control identifiers (`AC-2(1)`, `SC-7(4)`, `SEC01-BP01`) inside lexical RRF before reranking the top-20 via `jinaai/jina-reranker-v2-base-multilingual` (ONNX CPU) and expanding top-5 winners with same-page sibling chunks (`chunk_index ± 1`).
+  - Tested on dense multi-hundred-page enterprise PDFs spanning 1,775 pages (`wellarchitected-framework.pdf` `1,136p`, `NIST.SP.800-53r5.pdf` `492p`, `RIL-Integrated-Annual-Report-2025-26.pdf` `147p`).
+
+- **Micro-Batching & Guarded Corpus-Versioned Caching (`backend/app/core/batcher.py`, `backend/app/core/cache.py`):**
+  - Coalesces concurrent ONNX calls across users via `AsyncDynamicBatcher` (`EMBED_MAX_BATCH_SIZE=16`, `RERANK_MAX_BATCH_SIZE=64`, `MAX_WAIT_MS=15`).
+  - Checks Redis keys namespaced by live PostgreSQL `v{corpus_version}:{lang}:`: **Tier 1** matches SHA-256 `(normalized_query + sorted_doc_ids)` pre-embed (`~3 ms`, `$0.00`); **Tier 2** checks cosine similarity (`>= 0.98`) post-embed plus an identifier/comparative-intent guard so distinct control queries (`SC-7(4)` vs. `SC-7(5)` or comparative follow-ups) never collide across cached embeddings.
+  - Atomically increments `corpus_state.corpus_version` inside document insert/delete transactions so stale caches invalidate instantaneously.
+
+- **Two-Stage Hallucination Control & Multi-Provider `LLMGateway` (`backend/app/generation/`):**
+  - **Stage 1 (`abstention.py`):** Short-circuits out-of-corpus queries when `max(top5_rerank_scores) < ABSTENTION_THRESHOLD` (`0.45`) before calling any LLM (`$0.00` spend), rendering a localized `AbstentionCallout` card.
+  - **Stage 2 (`openui_stream.py`, `openui_spec.py`):** Keeps component grammar static in the prompt prefix and streams OpenUI Lang (`AnswerProse`, `ComparisonTable`, `MetricGrid`, `PolicyChecklist`, `AbstentionCallout`) in a single LLM pass while validating every inline `[doc_name, p. X]` against the retrieved top-5 sources and stripping unverified citations.
+  - **Providers (`llm_gateway.py`):** `LLM_PROVIDER=auto` selects `bedrock` (`us.amazon.nova-2-lite-v1:0` with `us.amazon.nova-micro-v1:0` burst spillover via IAM/PrivateLink) → `gemini` (`gemini-3.5-flash-lite` via `google-genai >= 3.8.0` Interactions API) → `mock`. Explicit `bedrock` or `gemini` configuration fails fast on startup if credentials are missing.
+
+- **Multi-Turn Memory & In-App PDF Reader (`backend/app/core/sessions.py`, `backend/app/retrieval/contextualizer.py`, `frontend/src/components/DocumentViewerDrawer.tsx`):**
+  - Persists `chat_sessions` and `chat_messages` in PostgreSQL 17 and rewrites follow-up pronouns into standalone search queries from recent turns without trusting prior assistant answers as factual evidence.
+  - Streams uploaded files inline (`GET /api/documents/{id}/file#page=N`) for slide-over PDF inspection and citation-to-page jumping.
+
+- **Parallel Multilingual Voice (`backend/app/voice/`):**
+  - Lazy-loads `faster-whisper` (`small`, `int8`, Silero VAD + direct PyAV float32 resampling; `PRELOAD_STT=false`) on first speech request to keep text-only memory compact (~1 GB saved).
+  - Strips OpenUI DSL syntax, markdown, and `[doc, p. X]` tags cleanly via `openui_stream.py` and dispatches completed clauses (`।`, `.`, `?`, `!`) concurrently to `edge-tts` (`en-IN-NeerjaNeural`, `hi-IN-SwaraNeural`, `bn-IN-TanishaaNeural`) over `/ws/chat` with immediate `barge_in` cancellation.
+
+- **Atomic Redis Sliding-Window Rate Limiter (`backend/app/core/rate_limit.py`):**
+  - Enforces Lua `ZSET` sliding-window quotas per `X-API-Key` SHA-256 digest or client IP across HTTP (`15/60s` uploads, `60/60s` `/api/chat`, `180/60s` general `/api/*`) and `/ws/chat` messages (`60/60s`), attaching `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset`, and `429` + `Retry-After` responses.
+  - Fails open gracefully on Redis connection errors and supports constant-time `X-Benchmark-Run` bypass gating (`BENCHMARK_BYPASS_TOKEN`) for load tests.
+
+- **Warm Paper & Ink OpenUI 1.0 + VantaUI Workspace ([`DESIGN.md`](./DESIGN.md)):**
+  - Light editorial 3-pane layout (`#FFFFFF` reading canvas, `#F7F6F3` stone rails, `1px solid #E6E4DF` hairlines, `#1D4ED8` cobalt citation/focus accent) combining `Newsreader`, `Inter Variable`, `Plus Jakarta Sans`, `JetBrains Mono` (`tnum`), `@openuidev/react-lang`, VantaUI `@base-ui/react` primitives, `motion/react`, GSAP spotlights/waterfalls, `<NumberFlow />`, and `@formkit/auto-animate`.
 
 ---
 
 ## Quickstart (CPU-Only Laptop)
 
 ```bash
-cp .env.example .env   # Optional: add GEMINI_API_KEY or AWS credentials
+cp .env.example .env   # Optional: configure AWS IAM/credentials or GEMINI_API_KEY
 docker compose up --build -d
 ```
 
-Open **http://localhost:80** in your browser. On first boot (`AUTO_SEED_CORPUS=true`), all 14 seeded EN/HI/BN enterprise documents in `data/corpus/` are automatically indexed with SHA-256 idempotency.
+Open **http://localhost:80**. On first boot (`AUTO_SEED_CORPUS=true`), the 14 seeded English, Hindi, and Bengali documents in `data/corpus/` are automatically ingested with SHA-256 deduplication and startup `384`-dimension schema verification.
+
+| Service | Container | Port | Purpose |
+| :--- | :--- | :---: | :--- |
+| `postgres` | `pramana-postgres` | `5432` | `pgvector/pgvector:pg17` with `vector` + `pg_trgm` extensions (`halfvec(384)` HNSW + `'simple'` FTS) |
+| `redis` | `pramana-redis` | `6380→6379` | Corpus-versioned Tier-1/Tier-2 cache + atomic Lua sliding-window rate limiter |
+| `backend` | `pramana-backend` | `8000` | FastAPI async core, FastEmbed ONNX CPU models, Whisper VAD, Edge-TTS, `LLMGateway` |
+| `frontend` | `pramana-frontend` | `80` | Nginx static build serving React 19 + OpenUI 1.0 workspace & proxying `/api` and `/ws/chat` |
+
+### Common Commands (`Makefile`)
+
+```bash
+make up          # Copy .env if missing and run docker compose up --build -d
+make ps          # Inspect container health status
+make test        # Run all 41 pytest tests inside pramana-backend
+make eval        # Run 45-case multilingual evaluation suite (EN/HI/BN + unanswerables)
+make bench       # Run 10-user concurrent benchmark and update docs/BENCHMARK_REPORT.md
+make seed        # Deterministically regenerate/ingest the 14-doc seed corpus
+make down        # Stop stack
+```
 
 ---
 
-## Verification, Evals & Benchmarks
+## API Surface
 
-```bash
-# Run >= 22 pytest suite (functional, regression, 10-user performance gates)
-make test
+| Endpoint | Protocol / Method | Rate Limit | Description |
+| :--- | :--- | :---: | :--- |
+| `/health`, `/api/health` | `GET` | Exempt / `180/60s` | DB/Redis connectivity, active LLM provider/model, `corpus_version`, `stt_loaded` |
+| `/api/documents/upload` | `POST` | `15/60s` | Ingest PDF/TXT (`batch_size=64`, SHA-256 idempotent, atomic `corpus_version++`) |
+| `/api/documents` | `GET` | `180/60s` | List indexed documents and metadata |
+| `/api/documents/{id}` | `DELETE` | `180/60s` | Delete document + cascade chunks + increment `corpus_version` |
+| `/api/documents/{id}/file` | `GET`, `HEAD` | `180/60s` | Inline original PDF/TXT stream for the slide-over viewer |
+| `/api/sessions` | `GET` | `180/60s` | List persistent multi-turn chat sessions |
+| `/api/sessions/{id}` | `GET`, `DELETE` | `180/60s` | Retrieve conversation turn history or delete session |
+| `/api/chat` | `POST` | `60/60s` | Non-streaming JSON RAG turn (used by benchmarks/evals & REST callers) |
+| `/ws/chat` | `WebSocket` | `60/60s` msgs | Real-time streaming `stage`, `citations`, `ui_delta`, `audio_chunk`, `done`, and `barge_in` |
+| `/api/voice/stt`, `/api/voice/transcribe` | `POST` | `180/60s` | Lazy-loaded `faster-whisper` (`small`, `int8`, Silero VAD) or Gemini transcription |
+| `/api/voice/tts` | `POST` | `180/60s` | Multilingual `edge-tts` / Gemini / fallback WAV synthesis |
+| `/api/openui/schema` | `GET` | `180/60s` | Authoritative OpenUI component schema manifest (synced 1:1 with frontend) |
+| `/api/metrics` | `GET` | `180/60s` | Aggregated `query_logs` latency, batch-size, cache-tier, and USD spend telemetry |
 
-# Run 45-case multilingual evaluation suite (EN/HI/BN + unanswerables)
-make eval
+---
 
-# Run 10-user concurrency & latency benchmark (updates docs/BENCHMARK_REPORT.md)
-make bench
+## Repository Structure
+
+```text
+Pramana/
+├── backend/app/
+│   ├── api/            # REST & WebSocket routers (chat_ws, chat_http, documents, sessions, voice)
+│   ├── core/           # Config, asyncpg schema/guards, Redis cache, Lua rate limiter, batcher, OTel
+│   ├── ingestion/      # PDF/TXT parser, recursive chunker, contextual headers, batch ingestion
+│   ├── retrieval/      # FastEmbed ONNX embedder/reranker, hybrid PG17 RRF search, contextualizer
+│   ├── generation/     # LLMGateway (Bedrock/Gemini/Mock), OpenUI spec/stream, citation verifier, abstention
+│   └── voice/          # EN/HI/BN language detector, lazy Whisper VAD STT, clause-streamed Edge-TTS
+├── frontend/src/
+│   ├── components/     # 3-pane workspace, ExecutionStepper, DocumentViewerDrawer, motion & VantaUI primitives
+│   ├── hooks/          # WebSocket frame consumer & Web Audio gapless TTS playback + barge-in
+│   └── openui/         # OpenUI 1.0 Zod component catalog (synced with backend/app/generation/openui_spec.py)
+├── infra/postgres/     # PostgreSQL 17 initialization SQL (pgvector, pg_trgm, HNSW & GIN indexes)
+├── scripts/            # Deterministic 14-doc EN/HI/BN corpus generator (generate_seed_corpus.py)
+├── evals/              # 45-case multilingual accuracy/recall/citation/abstention suite
+├── benchmarks/         # 10-user cold vs warm concurrency harness generating docs/BENCHMARK_REPORT.md
+├── tests/              # 41 pytest tests across functional/, regression/, and performance/
+└── docs/               # ARCHITECTURE.md, DECISIONS.md, BENCHMARK_REPORT.md, LIMITATIONS_AND_PRODUCTION.md, diagrams/
 ```
 
-- **Light Editorial OpenUI 1.0 + VantaUI Workspace (`DESIGN.md`):** 3-pane Warm Paper & Ink interface (`#FFFFFF` reading canvas, `#F7F6F3` stone rails, `rgba(24,24,27,0.08)` hairlines, `#1D4ED8` Deep Cobalt focus/citation accent) built with `Newsreader` headlines, `Inter Variable` (`510` + `cv01`/`ss03`), `Plus Jakarta Sans` prose, `JetBrains Mono` (`tnum`) telemetry, OpenUI `<ThemeProvider mode="light">` + `@openuidev/react-lang`, VantaUI free-tier `@base-ui/react` components (`ExpandBadge`, `Collapsible`, gliding `VantaTabs`), `motion/react` trace drawers, GSAP ingestion/waterfall/spotlight timelines, `<NumberFlow />` counters, and `@formkit/auto-animate`.
-- **Verified Live Cloud Evaluation & Concurrency Gate (`active_llm_provider=bedrock`, `us.amazon.nova-2-lite-v1:0` with `nova-micro` burst spillover):**
-  - `make test`: **35 / 35 pytest passed** (functional, regression, history/PDF/needle, 10-user performance)
-  - `make eval` (45 EN/HI/BN cases): **100.0% Recall@5**, **93.3% Citation Accuracy**, **96.7% Answer Accuracy (`EN: 100.0%`, `HI: 83.3%`, `BN: 100.0%`)**, **100.0% Unanswerable Rejection (`15/15` Stage-1 `$0.00`)**
-  - `make bench` (10 simultaneous users vs shared baseline `11175.1 ms` P95): **21.5% Cold-Cache Concurrent E2E P95 Reduction** (`8774.4 ms`, `37.4%` pipeline-only, `100.0%` success), **61.6% Warm-Cache Concurrent E2E P95 Reduction** (`4286.2 ms` P95 / `27.0 ms` P50, `$0.0238 / 1k` queries = `80.1%` cost savings, `100.0%` success), **85.9% Single-Stream Isolated Pipeline Reduction** (`935.7 ms` vs `6645.5 ms`)
+---
 
-### Documentation
-- [Visual Design & Motion Contract (`DESIGN.md`)](./DESIGN.md)
-- [System Architecture & Diagrams](./docs/ARCHITECTURE.md)
-- [Architecture Decision Records & FinOps TCO](./docs/DECISIONS.md)
-- [Benchmark Report](./docs/BENCHMARK_REPORT.md)
-- [Limitations & Production Readiness](./docs/LIMITATIONS_AND_PRODUCTION.md)
+## Verified Tests, Evals & Benchmarks
+
+- **Automated Test Suite (`make test`):** **41 / 41 passed** inside `pramana-backend`, covering ingestion idempotency, OpenUI frontend/backend schema parity, HTTP/WS Redis sliding-window `429` enforcement & Redis fail-open recovery, voice STT/TTS sanitization and `barge_in`, session history & needle boosting, Tier-2 control-ID cache guards (`SC-7(4)` vs. `SC-7(5)`), Stage-1 abstention & fabricated citation stripping, and 10-user concurrent throughput + latency gates.
+- **45-Case Multilingual Evaluation (`make eval` on live AWS Bedrock `us.amazon.nova-2-lite-v1:0`):**
+  - **Retrieval Recall@5:** `100.0%` (target `≥ 85%`)
+  - **Answer Accuracy (Answerable):** `96.7%` across `EN` (`100.0%`), `HI` (`83.3%`), and `BN` (`100.0%`) (target `≥ 85%`)
+  - **Source Citation Accuracy:** `93.3%` (target `≥ 90%`)
+  - **Unanswerable Rejection Rate:** `100.0%` (`15/15` blocked at Stage 1 at `$0.00` LLM cost, target `≥ 90%`)
+- **10-User Concurrency & Latency Benchmark (`make bench` on CPU Docker Compose with `us.amazon.nova-2-lite-v1:0`, [`BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md)):**
+  - **10-User Shared Baseline P95:** `11,175.1 ms` (`100.0%` success)
+  - **Optimized Cold-Cache Concurrent P95:** `8,774.4 ms` (**21.5% E2E reduction**, **37.4% pipeline-only reduction**, `100.0%` success)
+  - **Optimized Warm-Cache Concurrent P95:** `4,286.2 ms` P95 / `27.0 ms` P50 (**61.6% E2E reduction**, `$0.0238 / 1k` queries = `80.1%` cost savings vs. baseline `$0.1194 / 1k`, `100.0%` success)
+  - **Single-Stream Isolated Pipeline Reduction:** `935.7 ms` vs. `6,645.5 ms` (**85.9% reduction**)
+
+---
+
+## Documentation
+
+- [`DESIGN.md`](./DESIGN.md) — Visual, typographic, and motion contract
+- [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — System topology, 6-stage evidence/voice funnel, and physical database ERD
+- [`docs/DECISIONS.md`](./docs/DECISIONS.md) — Architecture decision records and FinOps TCO (`pgvector` vs. OpenSearch Serverless)
+- [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md) — Full 10-user P50/P95/P99 latency, batching, cache, and cost telemetry
+- [`docs/LIMITATIONS_AND_PRODUCTION.md`](./docs/LIMITATIONS_AND_PRODUCTION.md) — CPU constraints, model licensing (`BAAI/bge-reranker-v2-m3`), and AWS VPC deployment checklist
