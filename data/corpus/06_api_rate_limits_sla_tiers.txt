@@ -1,0 +1,24 @@
+# API Rate Limiting & Enterprise SLA Tiers
+
+[PAGE 1]
+## 1. Tiered Rate Limits & Burst Quotas
+
+Starter Tier: 120 requests per minute sustained, burst allowance up to 180 requests per minute, maximum 2 concurrent WebSocket streams per tenant, 99.5% monthly uptime target.
+
+Growth Tier: 600 requests per minute sustained, burst allowance up to 1,000 requests per minute, maximum 15 concurrent WebSocket streams, 99.9% monthly uptime target.
+
+Enterprise Tier: 3,000 requests per minute sustained, burst allowance up to 6,000 requests per minute, dedicated 100+ WebSocket stream pool, and 99.99% monthly uptime SLA.
+
+[PAGE 2]
+## 2. Uptime SLA Credit Schedule
+
+For Enterprise Tier customers, monthly availability between 99.9% and 99.99% qualifies for a 10% service credit; availability between 99.0% and 99.9% qualifies for a 25% service credit; availability below 99.0% qualifies for a 50% service credit.
+
+SLA credit claims must be filed via the support portal within 30 days of the end of the affected billing month.
+
+[PAGE 3]
+## 3. Client Backoff & Retry-After Protocol
+
+Rate-limited HTTP responses return status code 429 Too Many Requests along with `Retry-After` (seconds) and `X-RateLimit-Remaining` headers.
+
+Clients must implement truncated exponential backoff with full jitter starting at 250ms and capping at 32 seconds; tight retry loops without backoff risk temporary IP WAF throttling.

@@ -1,0 +1,191 @@
+"""Milestone 2 regression tests: NFC Unicode, hybrid EN/HI/BN retrieval, batching, cache invalidation."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import time
+import unicodedata
+
+import httpx
+import pytest
+
+from app.core.batcher import AsyncDynamicBatcher
+from app.core.cache import TwoTierCache, normalize_query_for_cache, tier1_exact_key
+from app.core.config import get_settings
+from app.core.db import create_db_pool, get_corpus_version
+from app.core.redis import create_redis_client
+
+
+def test_nfc_unicode_normalization_on_indic_cache_keys() -> None:
+    # Decomposed Bengali/Devanagari sequences (NFD vs NFC)
+    nfc_hi = "कर्मचारी अवकाश नीति"
+    nfd_hi = unicodedata.normalize("NFD", nfc_hi)
+    nfc_bn = "তথ্য সুরক্ষা ও অ্যাক্সেস"
+    nfd_bn = unicodedata.normalize("NFD", nfc_bn)
+
+    assert normalize_query_for_cache(nfd_hi) == normalize_query_for_cache(nfc_hi)
+    assert tier1_exact_key(3, "hi", nfd_hi, ["b", "a"]) == tier1_exact_key(3, "hi", nfc_hi, ["a", "b"])
+    assert tier1_exact_key(3, "bn", nfd_bn) == tier1_exact_key(3, "bn", nfc_bn)
+
+
+@pytest.mark.asyncio
+async def test_async_dynamic_batcher_coalesces_embed_and_rerank_batches() -> None:
+    seen_embed_batches: list[int] = []
+    seen_rerank_batches: list[int] = []
+
+    def _embed_fn(items: list[str]) -> list[list[float]]:
+        seen_embed_batches.append(len(items))
+        time.sleep(0.01)
+        return [[0.1] * 4 for _ in items]
+
+    def _rerank_fn(pairs: list[tuple[str, str]]) -> list[float]:
+        seen_rerank_batches.append(len(pairs))
+        time.sleep(0.01)
+        return [0.9 for _ in pairs]
+
+    embed_batcher = AsyncDynamicBatcher(_embed_fn, max_batch_size=16, max_wait_ms=15, name="t-emb")
+    rerank_batcher = AsyncDynamicBatcher(_rerank_fn, max_batch_size=64, max_wait_ms=15, name="t-rr")
+
+    try:
+        # 10 concurrent embed requests coalesce into a single batch <= 16
+        emb_outcomes = await asyncio.gather(*(embed_batcher.submit(f"q{i}") for i in range(10)))
+        assert max(o.batch_size for o in emb_outcomes) >= 2
+        assert max(seen_embed_batches) <= 16
+
+        # 2 concurrent users each sending 20 pairs coalesce cleanly up to 64 without splitting 20
+        user1 = rerank_batcher.submit_many([(f"u1", f"d{i}") for i in range(20)])
+        user2 = rerank_batcher.submit_many([(f"u2", f"d{i}") for i in range(20)])
+        r1, r2 = await asyncio.gather(user1, user2)
+        assert len(r1) == 20 and len(r2) == 20
+        assert max(seen_rerank_batches) >= 20
+        assert max(seen_rerank_batches) <= 64
+    finally:
+        await embed_batcher.close()
+        await rerank_batcher.close()
+
+
+@pytest.mark.asyncio
+async def test_multilingual_hybrid_retrieval_en_hi_bn_and_filtered_iterative_scan() -> None:
+    base_url = os.environ.get("TEST_API_BASE_URL", "http://127.0.0.1:8000")
+
+    async with httpx.AsyncClient(base_url=base_url, timeout=45.0) as client:
+        docs_resp = await client.get("/api/documents")
+        assert docs_resp.status_code == 200
+        docs = docs_resp.json()["documents"]
+        by_name = {d["filename"]: d["id"] for d in docs}
+
+        # English
+        en_resp = await client.post(
+            "/api/chat",
+            json={
+                "query": "What is the privileged admin SSO session lifetime and FIDO2 MFA policy?",
+                "lang": "en",
+                "pipeline_mode": "baseline",
+            },
+        )
+        assert en_resp.status_code == 200, en_resp.text
+        en_cites = en_resp.json()["citations"]
+        assert en_cites
+        assert any(c["doc_name"] == "01_infosec_access_control_policy.pdf" for c in en_cites)
+        assert en_cites[0]["rerank_score"] > 0.25
+
+        # Hindi Devanagari (NFD normalized input) + filtered iterative_scan via document_ids
+        hi_q = unicodedata.normalize("NFD", "घरेलू यात्रा दैनिक भत्ता और अर्जित अवकाश नियम क्या हैं?")
+        hi_doc_id = by_name["11_karmachari_avkash_vyay_niti.pdf"]
+        hi_resp = await client.post(
+            "/api/chat",
+            json={
+                "query": hi_q,
+                "lang": "hi",
+                "pipeline_mode": "baseline",
+                "document_ids": [hi_doc_id],
+            },
+        )
+        assert hi_resp.status_code == 200, hi_resp.text
+        hi_cites = hi_resp.json()["citations"]
+        assert hi_cites
+        assert all(c["doc_name"] == "11_karmachari_avkash_vyay_niti.pdf" for c in hi_cites)
+
+        # Bengali + filtered iterative_scan via document_ids
+        bn_doc_id = by_name["13_tathya_suraksha_niti.pdf"]
+        bn_resp = await client.post(
+            "/api/chat",
+            json={
+                "query": "প্রিভিলেজড অ্যাডমিন সেশনের মেয়াদ কত ঘণ্টা এবং Sev-1 ঘটনার RCA সময়সীমা কী?",
+                "lang": "bn",
+                "pipeline_mode": "baseline",
+                "document_ids": [bn_doc_id],
+            },
+        )
+        assert bn_resp.status_code == 200, bn_resp.text
+        bn_cites = bn_resp.json()["citations"]
+        assert bn_cites
+        assert all(c["doc_name"] == "13_tathya_suraksha_niti.pdf" for c in bn_cites)
+
+
+@pytest.mark.asyncio
+async def test_two_tier_cache_and_corpus_version_invalidation_e2e() -> None:
+    base_url = os.environ.get("TEST_API_BASE_URL", "http://127.0.0.1:8000")
+    settings = get_settings()
+    redis_client = create_redis_client(settings.redis_url)
+    pool = await create_db_pool(settings.database_url)
+
+    try:
+        cache = TwoTierCache(redis_client, semantic_threshold=0.96)
+        v_before = await get_corpus_version(pool)
+
+        # Test Tier 2 semantic threshold boundary directly
+        vec_a = [1.0] + [0.0] * 383
+        vec_near = [0.99] + [0.141] + [0.0] * 382  # cos sim ~ 0.99 > 0.96
+        vec_far = [0.0, 1.0] + [0.0] * 382         # cos sim = 0.0 < 0.96
+
+        await cache.set_both(
+            corpus_version=v_before,
+            lang="en",
+            query="unit probe query alpha",
+            query_embedding=vec_a,
+            payload={"openui_text": 'root = AnswerProse("A", "B", null)', "citations": [], "abstained": False},
+        )
+        assert await cache.get_tier1_exact(v_before, "en", "  UNIT PROBE QUERY ALPHA ") is not None
+        t2_hit = await cache.get_tier2_semantic(v_before, "en", vec_near)
+        assert t2_hit is not None and t2_hit.tier == "tier2_semantic"
+        assert await cache.get_tier2_semantic(v_before, "en", vec_far) is None
+
+        # Verify version bump invalidates both Tier 1 and Tier 2 immediately
+        assert await cache.get_tier1_exact(v_before + 1, "en", "unit probe query alpha") is None
+        assert await cache.get_tier2_semantic(v_before + 1, "en", vec_near) is None
+
+        # End-to-end HTTP /api/chat -> Tier 1 hit -> upload invalidates -> cache miss -> delete
+        async with httpx.AsyncClient(base_url=base_url, timeout=30.0) as client:
+            q_payload = {
+                "query": "What is the OpenSearch Serverless minimum monthly cost vs pgvector?",
+                "lang": "en",
+                "pipeline_mode": "optimized",
+            }
+            r1 = await client.post("/api/chat", json=q_payload)
+            assert r1.status_code == 200
+            r2 = await client.post("/api/chat", json=q_payload)
+            assert r2.status_code == 200
+            d2 = r2.json()
+            assert d2["telemetry"]["cache_tier"] == "tier1_exact"
+            assert d2["telemetry"]["retrieval_ms"] == 0.0
+            assert d2["telemetry"]["estimated_usd"] == 0.0
+
+            # Upload new doc -> corpus_version increments -> Tier 1 invalidated
+            up = await client.post(
+                "/api/documents/upload",
+                files=[("files", ("cache_bust_probe.txt", b"[PAGE 1]\n## Probe\nTemporary cache invalidation check.\n", "text/plain"))],
+            )
+            assert up.status_code == 200
+            doc_id = up.json()["documents"][0]["id"]
+            try:
+                r3 = await client.post("/api/chat", json=q_payload)
+                assert r3.status_code == 200
+                assert r3.json()["telemetry"]["cache_tier"] is None
+                assert r3.json()["telemetry"]["corpus_version"] > d2["telemetry"]["corpus_version"]
+            finally:
+                await client.delete(f"/api/documents/{doc_id}")
+    finally:
+        await redis_client.aclose()
+        await pool.close()

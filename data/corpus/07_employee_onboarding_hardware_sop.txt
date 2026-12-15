@@ -1,0 +1,17 @@
+# Employee Onboarding & Hardware Lifecycle SOP
+
+[PAGE 1]
+## 1. Standard Hardware Provisioning & Day-1 Access
+
+Engineering and Data Science hires receive a 14-inch MacBook Pro (Apple Silicon M4 Pro, 24 GB unified memory, 512 GB encrypted SSD) enrolled in Jamf MDM with FileVault enabled.
+
+Operations, Finance, and GTM hires receive a 13-inch MacBook Air (16 GB unified memory, 512 GB SSD). Okta SSO accounts are provisioned and activated within 4 hours of Day-1 start.
+
+Every new hire must complete Mandatory Security Awareness and Data Privacy training within 14 calendar days of start date; uncompleted training pauses non-essential production repository invites.
+
+[PAGE 2]
+## 2. Hardware Refresh & Offboarding Device Wipe
+
+Corporate laptops follow a standard 36-month lifecycle refresh policy; damaged devices covered under AppleCare+ Enterprise receive same-day loaner dispatch in major hubs.
+
+Upon employee offboarding or involuntary termination, IT Security revokes Okta/IAM sessions immediately and issues a remote MDM lock and cryptographic disk wipe command within 2 hours.

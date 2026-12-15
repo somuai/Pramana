@@ -1,0 +1,15 @@
+# Production Change Management & Canary Rollback SOP
+
+[PAGE 1]
+## 1. Change Categories & Approval Gates
+
+Standard Changes (pre-approved automated dependency patches, static UI copy updates) require passing CI checks and 1 peer approval. Normal Changes (API schema updates, retrieval pipeline changes) require 2 independent CODEOWNERS approvals and a documented rollback plan.
+
+Emergency Changes (active Sev-1 mitigation) may deploy with 1 Incident Commander + 1 Domain Lead synchronous approval, followed by formal ticket reconciliation within 24 hours.
+
+[PAGE 2]
+## 2. Progressive Canary Rollout & Freeze Windows
+
+Production backend deployments progress through automated canary stages: 5% traffic for 15 minutes, 25% traffic for 15 minutes, then 100% rollout (45 minutes total).
+
+Automatic rollback triggers immediately if HTTP 5xx error rate exceeds 0.5% or P95 API latency exceeds 400ms for 3 consecutive minutes. Non-emergency production deploys freeze every Friday after 14:00 UTC until Monday 06:00 UTC.
