@@ -24,6 +24,7 @@ import type {
   ChatSessionSummary,
   DocumentItem,
   HealthResponse,
+  ModelPreference,
   PipelineMode,
   SupportedLang,
 } from "@/types/pramana";
@@ -73,6 +74,8 @@ export function App() {
   const [lang, setLang] = React.useState<SupportedLang>("auto");
   const [pipelineMode, setPipelineMode] =
     React.useState<PipelineMode>("optimized");
+  const [modelPreference, setModelPreference] =
+    React.useState<ModelPreference>("auto");
   const [voiceEnabled, setVoiceEnabled] = React.useState<boolean>(true);
 
   const [selectedTurnId, setSelectedTurnId] = React.useState<string | null>(
@@ -281,6 +284,7 @@ export function App() {
       query,
       lang,
       pipeline_mode: pipelineMode,
+      model_preference: modelPreference,
       voice_enabled: voiceEnabled,
       document_ids: selectedDocIds.length > 0 ? selectedDocIds : undefined,
       session_id: activeSessionId,
@@ -310,6 +314,7 @@ export function App() {
       mime_type: payload.mime_type,
       lang,
       pipeline_mode: pipelineMode,
+      model_preference: modelPreference,
       voice_enabled: voiceEnabled,
       document_ids: selectedDocIds.length > 0 ? selectedDocIds : undefined,
       session_id: activeSessionId,
@@ -382,6 +387,7 @@ export function App() {
             activeChunkId={activeChunkId}
             connectionStatus={ws.connectionStatus}
             activeProvider={health?.active_llm_provider}
+            availableProviders={health?.available_llm_providers}
             isStreaming={ws.isStreaming}
             isPlayingAudio={voice.isPlaying}
             isRecording={voice.isRecording}
@@ -390,12 +396,14 @@ export function App() {
             micError={voice.micError}
             lang={lang}
             pipelineMode={pipelineMode}
+            modelPreference={modelPreference}
             voiceEnabled={voiceEnabled}
             scopedDocCount={selectedDocIds.length}
             inspectorOpen={inspectorOpen}
             onToggleInspector={() => setInspectorOpen((prev) => !prev)}
             onChangeLang={setLang}
             onChangePipelineMode={setPipelineMode}
+            onChangeModelPreference={setModelPreference}
             onToggleVoiceEnabled={() => setVoiceEnabled((v) => !v)}
             onSendQuery={handleSendQuery}
             onStartRecording={handleStartRecording}

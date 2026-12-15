@@ -29,6 +29,7 @@ import type { WsConnectionStatus } from "@/hooks/useChatWebSocket";
 import type {
   ActiveProvider,
   ConversationTurn,
+  ModelPreference,
   PipelineMode,
   SupportedLang,
 } from "@/types/pramana";
@@ -39,6 +40,7 @@ export interface CenterEditorialCanvasProps {
   activeChunkId: string | null;
   connectionStatus: WsConnectionStatus;
   activeProvider?: ActiveProvider;
+  availableProviders?: ActiveProvider[];
   isStreaming: boolean;
   isPlayingAudio: boolean;
   isRecording: boolean;
@@ -47,12 +49,14 @@ export interface CenterEditorialCanvasProps {
   micError: string | null;
   lang: SupportedLang;
   pipelineMode: PipelineMode;
+  modelPreference: ModelPreference;
   voiceEnabled: boolean;
   scopedDocCount: number;
   inspectorOpen: boolean;
   onToggleInspector: () => void;
   onChangeLang: (lang: SupportedLang) => void;
   onChangePipelineMode: (mode: PipelineMode) => void;
+  onChangeModelPreference: (pref: ModelPreference) => void;
   onToggleVoiceEnabled: () => void;
   onSendQuery: (query: string) => void;
   onStartRecording: () => void;
@@ -137,6 +141,7 @@ export function CenterEditorialCanvas({
   activeChunkId,
   connectionStatus,
   activeProvider,
+  availableProviders,
   isStreaming,
   isPlayingAudio,
   isRecording,
@@ -145,12 +150,14 @@ export function CenterEditorialCanvas({
   micError,
   lang,
   pipelineMode,
+  modelPreference,
   voiceEnabled,
   scopedDocCount,
   inspectorOpen,
   onToggleInspector,
   onChangeLang,
   onChangePipelineMode,
+  onChangeModelPreference,
   onToggleVoiceEnabled,
   onSendQuery,
   onStartRecording,
@@ -185,20 +192,82 @@ export function CenterEditorialCanvas({
   };
 
   const showBargeInStop = isStreaming || isPlayingAudio;
-  const providerLabel =
-    activeProvider === "bedrock"
-      ? "Amazon Nova 2 Lite"
-      : activeProvider === "gemini"
-        ? "Gemini 3.5 Flash-Lite"
-        : "Mock Grounded Synthesizer";
+  const availableSet = React.useMemo(
+    () =>
+      new Set<ActiveProvider>(
+        availableProviders && availableProviders.length > 0
+          ? availableProviders
+          : activeProvider
+            ? [activeProvider]
+            : ["mock"],
+      ),
+    [availableProviders, activeProvider],
+  );
+  const modelOptions: Array<{
+    value: ModelPreference;
+    label: string;
+    title: string;
+    available: boolean;
+  }> = [
+    {
+      value: "auto",
+      label: "Auto",
+      title:
+        "Auto routing: Gemini 3.5 Flash-Lite for Hindi/Bengali & comparisons · Amazon Nova 2 Lite for English compliance & long context",
+      available: true,
+    },
+    {
+      value: "bedrock",
+      label: "Nova 2",
+      title: "Amazon Nova 2 Lite (us.amazon.nova-2-lite-v1:0)",
+      available: availableSet.has("bedrock"),
+    },
+    {
+      value: "gemini",
+      label: "Gemini 3.5",
+      title: "Gemini 3.5 Flash-Lite",
+      available: availableSet.has("gemini"),
+    },
+  ];
+  const visibleModelOptions = modelOptions.filter((opt) => opt.available);
 
   return (
     <main className="relative flex h-full min-w-0 flex-1 flex-col bg-white">
-      {/* Calm Header Bar — Pipeline Mode & Inspector Toggle live quietly here instead of crowding Composer */}
+      {/* Calm Header Bar — Model Selector, Pipeline Mode & Inspector Toggle */}
       <header className="border-b border-[#E6E4DF] bg-white px-8 py-2.5">
         <div className="mx-auto flex max-w-[700px] items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-[12px] text-[#78716C]">
-            <span>{providerLabel}</span>
+            {visibleModelOptions.length > 1 ? (
+              <VantaTabs
+                variant="segmented"
+                value={modelPreference}
+                onValueChange={(val) =>
+                  onChangeModelPreference(val as ModelPreference)
+                }
+              >
+                <VantaTabsList>
+                  {visibleModelOptions.map((opt) => (
+                    <VantaTabsTab
+                      key={opt.value}
+                      value={opt.value}
+                      activeTone={opt.value === "auto" ? "cobalt" : "paper"}
+                      title={opt.title}
+                      className="px-2 py-0.5 text-[11px]"
+                    >
+                      {opt.label}
+                    </VantaTabsTab>
+                  ))}
+                </VantaTabsList>
+              </VantaTabs>
+            ) : (
+              <span>
+                {activeProvider === "bedrock"
+                  ? "Amazon Nova 2 Lite"
+                  : activeProvider === "gemini"
+                    ? "Gemini 3.5 Flash-Lite"
+                    : "Mock Grounded Synthesizer"}
+              </span>
+            )}
             {connectionStatus !== "open" && (
               <>
                 <span>·</span>

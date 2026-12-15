@@ -6,7 +6,7 @@ import asyncio
 import time
 import unicodedata
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
@@ -23,7 +23,11 @@ from app.core.sessions import (
 )
 from app.generation.abstention import build_abstention_openui, should_abstain_pre_llm
 from app.generation.greeting import build_greeting_openui, is_pure_greeting
-from app.generation.llm_gateway import BaseLLMProvider, compute_cost_usd
+from app.generation.llm_gateway import (
+    BaseLLMProvider,
+    compute_cost_usd,
+    select_llm_provider,
+)
 from app.generation.openui_prompt import OPENUI_SYSTEM_PROMPT_PREFIX, build_user_prompt
 from app.generation.openui_stream import OpenUIStreamProcessor
 from app.retrieval.contextualizer import contextualize_query
@@ -58,6 +62,7 @@ class PipelineTelemetry:
     estimated_usd: float
     provider: str
     model_id: str
+    routing_reason: str | None = None
     session_id: str | None = None
     raw_query: str | None = None
     rewritten_query: str | None = None
@@ -147,6 +152,8 @@ async def run_rag_pipeline(
     query: str,
     lang_override: str | None = None,
     pipeline_mode: Literal["optimized", "baseline"] | None = None,
+    model_preference: Literal["auto", "bedrock", "gemini", "mock"] | None = None,
+    llm_providers: Mapping[str, BaseLLMProvider] | None = None,
     document_ids: list[str] | None = None,
     session_id: str | None = None,
     on_stage: Callable[[str, str], Awaitable[None]] | None = None,
@@ -159,6 +166,11 @@ async def run_rag_pipeline(
     mode: Literal["optimized", "baseline"] = pipeline_mode or settings.pipeline_mode
     nfc_query = unicodedata.normalize("NFC", query).strip()
     target_lang = detect_query_language(nfc_query, lang_override)
+    model_scope = (
+        model_preference
+        if model_preference in ("bedrock", "gemini", "mock")
+        else None
+    )
     t_start = time.perf_counter()
 
     with _tracer.start_as_current_span("rag.pipeline") as span:
@@ -168,8 +180,15 @@ async def run_rag_pipeline(
 
         corpus_version = await get_corpus_version(pool)
         history_turns = await get_recent_history_turns(pool, session_id, limit_turns=4)
+        initial_llm, initial_route_reason = select_llm_provider(
+            model_preference=model_preference,
+            default_provider=llm_provider,
+            providers=dict(llm_providers or {}),
+            query=nfc_query,
+            lang=target_lang,
+        )
         retrieval_query, was_rewritten = await contextualize_query(
-            nfc_query, history_turns, llm_provider=llm_provider
+            nfc_query, history_turns, llm_provider=initial_llm
         )
         effective_lang = detect_query_language(retrieval_query, lang_override)
         rewritten_out = retrieval_query if was_rewritten else None
@@ -205,8 +224,9 @@ async def run_rag_pipeline(
                 tokens_in=0,
                 tokens_out=0,
                 estimated_usd=0.0,
-                provider=llm_provider.provider_name,
-                model_id=llm_provider.model_id,
+                provider=initial_llm.provider_name,
+                model_id=initial_llm.model_id,
+                routing_reason=initial_route_reason,
                 session_id=session_id,
                 raw_query=nfc_query,
                 rewritten_query=None,
@@ -242,6 +262,7 @@ async def run_rag_pipeline(
                 lang=effective_lang,
                 query=retrieval_query,
                 document_ids=document_ids,
+                model_scope=model_scope,
             )
             if t1_hit is not None:
                 p = t1_hit.payload
@@ -273,8 +294,9 @@ async def run_rag_pipeline(
                     tokens_in=0,
                     tokens_out=0,
                     estimated_usd=0.0,
-                    provider=llm_provider.provider_name,
-                    model_id=llm_provider.model_id,
+                    provider=str(p.get("provider") or initial_llm.provider_name),
+                    model_id=str(p.get("model_id") or initial_llm.model_id),
+                    routing_reason=p.get("routing_reason") or initial_route_reason,
                     session_id=session_id,
                     raw_query=nfc_query,
                     rewritten_query=rewritten_out,
@@ -318,6 +340,7 @@ async def run_rag_pipeline(
                 query_embedding=query_vec,
                 document_ids=document_ids,
                 query_text=retrieval_query,
+                model_scope=model_scope,
             )
             if t2_hit is not None:
                 p = t2_hit.payload
@@ -349,8 +372,9 @@ async def run_rag_pipeline(
                     tokens_in=0,
                     tokens_out=0,
                     estimated_usd=0.0,
-                    provider=llm_provider.provider_name,
-                    model_id=llm_provider.model_id,
+                    provider=str(p.get("provider") or initial_llm.provider_name),
+                    model_id=str(p.get("model_id") or initial_llm.model_id),
+                    routing_reason=p.get("routing_reason") or initial_route_reason,
                     session_id=session_id,
                     raw_query=nfc_query,
                     rewritten_query=rewritten_out,
@@ -428,8 +452,12 @@ async def run_rag_pipeline(
                         "verified_citations": [],
                         "stripped_citations": [],
                         "abstained": True,
+                        "provider": initial_llm.provider_name,
+                        "model_id": initial_llm.model_id,
+                        "routing_reason": initial_route_reason,
                     },
                     document_ids=document_ids,
+                    model_scope=model_scope,
                 )
 
             total_ms = (time.perf_counter() - t_start) * 1000.0
@@ -450,8 +478,9 @@ async def run_rag_pipeline(
                 tokens_in=0,
                 tokens_out=0,
                 estimated_usd=0.0,
-                provider=llm_provider.provider_name,
-                model_id=llm_provider.model_id,
+                provider=initial_llm.provider_name,
+                model_id=initial_llm.model_id,
+                routing_reason=initial_route_reason,
                 session_id=session_id,
                 raw_query=nfc_query,
                 rewritten_query=rewritten_out,
@@ -479,8 +508,27 @@ async def run_rag_pipeline(
         # ------------------------------------------------------------------
         # Stage 2: Single-Pass OpenUI Generation + Citation Verification
         # ------------------------------------------------------------------
+        context_chars = sum(len(c.content) for c in retrieval_res.chunks)
+        active_llm, routing_reason = select_llm_provider(
+            model_preference=model_preference,
+            default_provider=llm_provider,
+            providers=dict(llm_providers or {}),
+            query=retrieval_query,
+            lang=target_lang,
+            context_chars=context_chars,
+        )
+        span.set_attribute("pramana.llm_provider", active_llm.provider_name)
+        span.set_attribute("pramana.llm_routing_reason", routing_reason)
+
         if on_stage is not None:
-            await on_stage("generation", "Streaming single-pass OpenUI response")
+            model_short = (
+                "Amazon Nova 2 Lite"
+                if active_llm.provider_name == "bedrock"
+                else "Gemini 3.5 Flash-Lite"
+                if active_llm.provider_name == "gemini"
+                else active_llm.provider_name
+            )
+            await on_stage("generation", f"Streaming OpenUI via {model_short}")
 
         first_token_ms: float | None = None
 
@@ -499,7 +547,7 @@ async def run_rag_pipeline(
             tts_queue=tts_queue,
         )
 
-        llm_stream = llm_provider.stream_openui(
+        llm_stream = active_llm.stream_openui(
             system_prefix=OPENUI_SYSTEM_PROMPT_PREFIX,
             user_prompt=user_prompt,
             max_output_tokens=settings.max_output_tokens,
@@ -510,7 +558,7 @@ async def run_rag_pipeline(
         total_ms = (time.perf_counter() - t_start) * 1000.0
         ttft_ms = first_token_ms if first_token_ms is not None else total_ms
         cost_usd = compute_cost_usd(
-            llm_provider.model_id, stream_res.tokens_in, stream_res.tokens_out
+            active_llm.model_id, stream_res.tokens_in, stream_res.tokens_out
         )
 
         if mode == "optimized":
@@ -526,8 +574,12 @@ async def run_rag_pipeline(
                     "verified_citations": stream_res.verified_citations,
                     "stripped_citations": stream_res.stripped_citations,
                     "abstained": stream_res.abstained,
+                    "provider": active_llm.provider_name,
+                    "model_id": active_llm.model_id,
+                    "routing_reason": routing_reason,
                 },
                 document_ids=document_ids,
+                model_scope=model_scope,
             )
 
         tel = PipelineTelemetry(
@@ -547,8 +599,9 @@ async def run_rag_pipeline(
             tokens_in=stream_res.tokens_in,
             tokens_out=stream_res.tokens_out,
             estimated_usd=cost_usd,
-            provider=llm_provider.provider_name,
-            model_id=llm_provider.model_id,
+            provider=active_llm.provider_name,
+            model_id=active_llm.model_id,
+            routing_reason=routing_reason,
             session_id=session_id,
             raw_query=nfc_query,
             rewritten_query=rewritten_out,

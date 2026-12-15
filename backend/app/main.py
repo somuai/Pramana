@@ -26,7 +26,10 @@ from app.core.db import (
 from app.core.logging import configure_logging_and_telemetry, instrument_fastapi
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.redis import check_redis_health, create_redis_client
-from app.generation.llm_gateway import build_llm_provider
+from app.generation.llm_gateway import (
+    build_llm_provider,
+    build_llm_provider_registry,
+)
 from app.ingestion.service import auto_seed_if_empty
 from app.retrieval.embedder import EmbedderService
 from app.retrieval.reranker import RerankerService
@@ -43,6 +46,7 @@ async def lifespan(app: FastAPI):
     configure_logging_and_telemetry(settings.otel_service_name, settings.log_level)
 
     llm_provider = build_llm_provider(settings)
+    llm_providers = build_llm_provider_registry(settings, llm_provider)
     if llm_provider.provider_name == "mock":
         logger.warning(
             "llm_provider_mock_active",
@@ -89,6 +93,7 @@ async def lifespan(app: FastAPI):
 
     app.state.settings = settings
     app.state.llm_provider = llm_provider
+    app.state.llm_providers = llm_providers
     app.state.active_llm_provider = llm_provider.provider_name
     app.state.db_pool = pool
     app.state.redis = redis_client
@@ -170,6 +175,10 @@ async def health(request: Request) -> dict:
     settings = request.app.state.settings
     llm_provider = request.app.state.llm_provider
 
+    llm_providers = getattr(request.app.state, "llm_providers", None) or {
+        llm_provider.provider_name: llm_provider
+    }
+
     db_ok = await check_db_health(pool)
     redis_ok = await check_redis_health(redis_client)
     corpus_version = await get_corpus_version(pool)
@@ -182,6 +191,9 @@ async def health(request: Request) -> dict:
         "redis": redis_ok,
         "active_llm_provider": llm_provider.provider_name,
         "active_llm_model": llm_provider.model_id,
+        "available_llm_providers": [
+            p for p in ("bedrock", "gemini", "mock") if p in llm_providers
+        ],
         "embedding_model": settings.embedding_model,
         "embedding_dim": settings.embedding_dim,
         "rerank_model": settings.rerank_model,

@@ -2,6 +2,7 @@ export type SupportedLang = "auto" | "en" | "hi" | "bn";
 export type ResolvedLang = "en" | "hi" | "bn";
 export type PipelineMode = "optimized" | "baseline";
 export type ActiveProvider = "bedrock" | "gemini" | "mock";
+export type ModelPreference = "auto" | "bedrock" | "gemini";
 
 export interface HealthResponse {
   status: "healthy" | "degraded";
@@ -9,6 +10,7 @@ export interface HealthResponse {
   redis: boolean;
   active_llm_provider: ActiveProvider;
   active_llm_model: string;
+  available_llm_providers?: ActiveProvider[];
   embedding_model: string;
   embedding_dim: number;
   rerank_model: string;
@@ -83,6 +85,7 @@ export interface PipelineTelemetry {
   estimated_usd: number;
   provider: ActiveProvider | string;
   model_id: string;
+  routing_reason?: string | null;
   session_id?: string | null;
   raw_query?: string | null;
   rewritten_query?: string | null;

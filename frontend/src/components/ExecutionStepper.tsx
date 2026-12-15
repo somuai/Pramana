@@ -31,6 +31,13 @@ function formatCacheLabel(cacheHit: ExecutionStageState["cacheHit"]): string | n
   return null;
 }
 
+function formatModelBadge(telemetry: PipelineTelemetry | null): string | null {
+  if (!telemetry) return null;
+  if (telemetry.provider === "bedrock") return "Nova 2 Lite";
+  if (telemetry.provider === "gemini") return "Gemini 3.5";
+  return null;
+}
+
 export function ExecutionStepper({
   stageState,
   telemetry,
@@ -44,6 +51,7 @@ export function ExecutionStepper({
 
   const isDone = currentStage === "done" && !isStreaming;
   const cacheLabel = formatCacheLabel(cacheHit);
+  const modelLabel = formatModelBadge(telemetry);
   const latencyText = telemetry
     ? `${Math.max(1, Math.round(telemetry.total_ms))} ms`
     : null;
@@ -57,6 +65,7 @@ export function ExecutionStepper({
         `Grounded in ${sourceCount} source${sourceCount === 1 ? "" : "s"}`,
       ];
       if (latencyText) parts.push(latencyText);
+      if (modelLabel) parts.push(modelLabel);
       if (cacheLabel) parts.push(cacheLabel);
       if (isPlayingAudio) parts.push("Speaking");
       summaryText = parts.join(" · ");

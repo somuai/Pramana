@@ -97,11 +97,13 @@ def tier1_exact_key(
     lang: str,
     query: str,
     document_ids: list[str] | None = None,
+    model_scope: str | None = None,
 ) -> str:
     """Build key v{corpus_version}:{lang}:exact:{sha256(normalized_query + sorted_doc_ids)}."""
     norm_q = normalize_query_for_cache(query)
     scope = doc_scope_key(document_ids)
-    digest = hashlib.sha256(f"{norm_q}||{scope}".encode("utf-8")).hexdigest()
+    raw = f"{norm_q}||{scope}" if not model_scope else f"{norm_q}||{scope}||{model_scope}"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()
     return f"v{corpus_version}:{lang}:exact:{digest}"
 
 
@@ -109,9 +111,13 @@ def tier2_semantic_index_key(
     corpus_version: int,
     lang: str,
     document_ids: list[str] | None = None,
+    model_scope: str | None = None,
 ) -> str:
     """Build key v{corpus_version}:{lang}:sem:{sha256(sorted_doc_ids)}."""
-    scope_digest = hashlib.sha256(doc_scope_key(document_ids).encode("utf-8")).hexdigest()[:16]
+    raw_scope = doc_scope_key(document_ids)
+    if model_scope:
+        raw_scope = f"{raw_scope}||{model_scope}"
+    scope_digest = hashlib.sha256(raw_scope.encode("utf-8")).hexdigest()[:16]
     return f"v{corpus_version}:{lang}:sem:{scope_digest}"
 
 
@@ -134,9 +140,10 @@ class TwoTierCache:
         lang: str,
         query: str,
         document_ids: list[str] | None = None,
+        model_scope: str | None = None,
     ) -> CacheLookupResult | None:
         """Check Tier 1 exact cache BEFORE query embedding, DB retrieval, or LLM."""
-        key = tier1_exact_key(int(corpus_version), lang, query, document_ids)
+        key = tier1_exact_key(int(corpus_version), lang, query, document_ids, model_scope)
         raw = await self._redis.get(key)
         if not raw:
             return None
@@ -150,9 +157,10 @@ class TwoTierCache:
         query_embedding: list[float],
         document_ids: list[str] | None = None,
         query_text: str | None = None,
+        model_scope: str | None = None,
     ) -> CacheLookupResult | None:
         """Check Tier 2 semantic cache (>=0.98 cosine) guarded by exact identifier/intent parity."""
-        idx_key = tier2_semantic_index_key(int(corpus_version), lang, document_ids)
+        idx_key = tier2_semantic_index_key(int(corpus_version), lang, document_ids, model_scope)
         entries = await self._redis.hgetall(idx_key)
         if not entries:
             return None
@@ -197,11 +205,12 @@ class TwoTierCache:
         query_embedding: list[float],
         payload: dict[str, Any],
         document_ids: list[str] | None = None,
+        model_scope: str | None = None,
     ) -> None:
         """Populate both Tier 1 exact key and Tier 2 semantic index under v{corpus_version}."""
         version = int(corpus_version)
-        exact_key = tier1_exact_key(version, lang, query, document_ids)
-        sem_key = tier2_semantic_index_key(version, lang, document_ids)
+        exact_key = tier1_exact_key(version, lang, query, document_ids, model_scope)
+        sem_key = tier2_semantic_index_key(version, lang, document_ids, model_scope)
         q_hash = hashlib.sha256(normalize_query_for_cache(query).encode("utf-8")).hexdigest()[:16]
 
         pipe = self._redis.pipeline()

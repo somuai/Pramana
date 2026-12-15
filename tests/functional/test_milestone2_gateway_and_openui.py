@@ -227,3 +227,74 @@ async def test_stage1_and_stage2_abstention_emit_clean_standalone_callout() -> N
     assert res.abstained is True
     assert res.openui_text.startswith("root = AnswerProse(null, null, [callout])")
     assert "AbstentionCallout(" in res.openui_text
+
+
+def test_auto_llm_router_and_manual_model_selection() -> None:
+    from app.generation.llm_gateway import BedrockProvider, GeminiProvider, select_llm_provider
+
+    bedrock = BedrockProvider(model_id="us.amazon.nova-2-lite-v1:0", region_name="us-east-1")
+    gemini = GeminiProvider(api_key="test-key", model_id="gemini-3.5-flash-lite")
+    providers = {"bedrock": bedrock, "gemini": gemini}
+
+    # Auto mode routes Indic (Hindi/Bengali) & comparisons to Gemini 3.5 Flash-Lite
+    p_hi, r_hi = select_llm_provider(
+        model_preference="auto",
+        default_provider=bedrock,
+        providers=providers,
+        query="कर्मचारियों को कितने अर्जित अवकाश मिलते हैं?",
+        lang="hi",
+    )
+    assert p_hi.provider_name == "gemini"
+    assert r_hi == "auto_indic_gemini"
+
+    p_cmp, r_cmp = select_llm_provider(
+        model_preference="auto",
+        default_provider=bedrock,
+        providers=providers,
+        query="Compare SC-7(4) vs SC-7(5) requirements",
+        lang="en",
+    )
+    assert p_cmp.provider_name == "gemini"
+    assert r_cmp == "auto_comparison_gemini"
+
+    # Auto mode routes English enterprise compliance & long context to Amazon Nova 2 Lite
+    p_ent, r_ent = select_llm_provider(
+        model_preference="auto",
+        default_provider=bedrock,
+        providers=providers,
+        query="What does NIST SC-7(4) require for perimeter protection?",
+        lang="en",
+        context_chars=1200,
+    )
+    assert p_ent.provider_name == "bedrock"
+    assert r_ent == "auto_enterprise_bedrock"
+
+    # Manual user overrides strictly select requested model
+    p_man_gem, r_man_gem = select_llm_provider(
+        model_preference="gemini",
+        default_provider=bedrock,
+        providers=providers,
+        query="What does NIST SC-7(4) require?",
+        lang="en",
+    )
+    assert p_man_gem.provider_name == "gemini"
+    assert r_man_gem == "manual_gemini"
+
+    p_man_bed, r_man_bed = select_llm_provider(
+        model_preference="bedrock",
+        default_provider=bedrock,
+        providers=providers,
+        query="कर्मचारियों को कितने अवकाश मिलते हैं?",
+        lang="hi",
+    )
+    assert p_man_bed.provider_name == "bedrock"
+    assert r_man_bed == "manual_bedrock"
+
+    with pytest.raises(ValueError, match="unavailable"):
+        select_llm_provider(
+            model_preference="gemini",
+            default_provider=bedrock,
+            providers={"bedrock": bedrock},
+            query="hello",
+            lang="en",
+        )

@@ -126,6 +126,12 @@ async def chat_websocket(websocket: WebSocket) -> None:
                 document_ids = None
             raw_sid = payload.get("session_id")
             session_id = str(raw_sid).strip() if isinstance(raw_sid, str) and raw_sid.strip() else None
+            raw_pref = payload.get("model_preference")
+            model_preference = (
+                raw_pref.strip().lower()
+                if isinstance(raw_pref, str) and raw_pref.strip().lower() in ("auto", "bedrock", "gemini", "mock")
+                else "auto"
+            )
 
             if msg_type == "audio_query":
                 audio_b64 = payload.get("audio_b64") or ""
@@ -226,10 +232,12 @@ async def chat_websocket(websocket: WebSocket) -> None:
                 embedder=websocket.app.state.embedder,
                 reranker=websocket.app.state.reranker,
                 llm_provider=websocket.app.state.llm_provider,
+                llm_providers=getattr(websocket.app.state, "llm_providers", None),
                 settings=settings,
                 query=query_text,
                 lang_override=lang_override,
                 pipeline_mode=mode,
+                model_preference=model_preference,  # type: ignore[arg-type]
                 document_ids=document_ids,
                 session_id=session_id,
                 on_stage=_on_stage,

@@ -18,6 +18,7 @@ class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=4000)
     lang: Literal["auto", "en", "hi", "bn"] = "auto"
     pipeline_mode: Literal["optimized", "baseline"] | None = None
+    model_preference: Literal["auto", "bedrock", "gemini", "mock"] | None = None
     document_ids: list[str] | None = None
     session_id: str | None = None
 
@@ -39,10 +40,12 @@ async def chat_endpoint(
             embedder=request.app.state.embedder,
             reranker=request.app.state.reranker,
             llm_provider=request.app.state.llm_provider,
+            llm_providers=getattr(request.app.state, "llm_providers", None),
             settings=request.app.state.settings,
             query=body.query,
             lang_override=None if body.lang == "auto" else body.lang,
             pipeline_mode=mode,
+            model_preference=body.model_preference,
             document_ids=body.document_ids,
             session_id=body.session_id,
         )

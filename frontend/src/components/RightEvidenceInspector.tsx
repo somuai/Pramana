@@ -315,6 +315,7 @@ export function RightEvidenceInspector({
                 <div className="flex items-center justify-between text-[11.5px] text-[#78716C]">
                   <span className="truncate">
                     {telemetry.provider} · {telemetry.model_id}
+                    {telemetry.routing_reason ? ` (${telemetry.routing_reason})` : ""}
                   </span>
                   <span className="font-mono text-[11px] tabular-nums text-[#52525B]">
                     v{telemetry.corpus_version} · {telemetry.detected_lang.toUpperCase()}

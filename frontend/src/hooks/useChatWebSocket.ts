@@ -2,6 +2,7 @@ import * as React from "react";
 import type {
   ChatSessionDetail,
   ConversationTurn,
+  ModelPreference,
   PipelineMode,
   SupportedLang,
   WsAudioChunkEvent,
@@ -19,6 +20,7 @@ export interface SendQueryInput {
   query: string;
   lang: SupportedLang;
   pipeline_mode: PipelineMode;
+  model_preference?: ModelPreference;
   voice_enabled: boolean;
   document_ids?: string[];
   session_id?: string | null;
@@ -29,6 +31,7 @@ export interface SendAudioQueryInput {
   mime_type: string;
   lang: SupportedLang;
   pipeline_mode: PipelineMode;
+  model_preference?: ModelPreference;
   voice_enabled: boolean;
   document_ids?: string[];
   session_id?: string | null;
@@ -329,6 +332,7 @@ export function useChatWebSocket(options: UseChatWebSocketOptions = {}) {
         query: trimmed,
         lang: input.lang,
         pipeline_mode: input.pipeline_mode,
+        model_preference: input.model_preference ?? "auto",
         voice_enabled: input.voice_enabled,
       };
       if (input.session_id) {
@@ -360,6 +364,7 @@ export function useChatWebSocket(options: UseChatWebSocketOptions = {}) {
         mime_type: input.mime_type,
         lang: input.lang,
         pipeline_mode: input.pipeline_mode,
+        model_preference: input.model_preference ?? "auto",
         voice_enabled: input.voice_enabled,
       };
       if (input.session_id) {

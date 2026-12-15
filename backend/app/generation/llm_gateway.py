@@ -581,3 +581,86 @@ def build_llm_provider(settings: Settings) -> BaseLLMProvider:
             judge_model_id=settings.gemini_judge_model,
         )
     return MockProvider()
+
+
+_ENTERPRISE_COMPLIANCE_RE = re.compile(
+    r"\b(?:nist|sc-\d+|ac-\d+|ia-\d+|au-\d+|aws|well-architected|sec\d+|rel\d+|ops\d+|"
+    r"gdpr|dsar|soc\s*2|hipaa|iso\s*27001|privatelink|vpc|kms|fido2|sso|jit|rpo|rto)\b",
+    re.IGNORECASE,
+)
+
+
+def build_llm_provider_registry(
+    settings: Settings, default_provider: BaseLLMProvider | None = None
+) -> dict[str, BaseLLMProvider]:
+    """Instantiate all configured LLM providers for automatic routing and explicit user selection."""
+    from app.core.config import has_aws_credentials
+
+    registry: dict[str, BaseLLMProvider] = {}
+    if default_provider is not None:
+        registry[default_provider.provider_name] = default_provider
+
+    if "bedrock" not in registry and has_aws_credentials():
+        registry["bedrock"] = BedrockProvider(
+            model_id=settings.bedrock_model_id,
+            region_name=settings.aws_region,
+            fast_model_id=settings.bedrock_fast_model_id,
+        )
+
+    if "gemini" not in registry and settings.gemini_api_key.strip():
+        registry["gemini"] = GeminiProvider(
+            api_key=settings.gemini_api_key,
+            model_id=settings.gemini_model,
+            judge_model_id=settings.gemini_judge_model,
+        )
+
+    return registry
+
+
+def select_llm_provider(
+    *,
+    model_preference: str | None,
+    default_provider: BaseLLMProvider,
+    providers: dict[str, BaseLLMProvider] | None,
+    query: str,
+    lang: str,
+    context_chars: int = 0,
+) -> tuple[BaseLLMProvider, str]:
+    """Select Amazon Nova 2 Lite (bedrock) or Gemini 3.5 Flash-Lite (gemini) explicitly or automatically.
+
+    Auto-routing policy when both Bedrock and Gemini are available:
+    - Hindi / Bengali queries (`hi`/`bn`) -> Gemini 3.5 Flash-Lite (stronger Indic synthesis & tables).
+    - Comparative/multi-entity queries (`compare`/`vs`/`difference`/`table`) -> Gemini 3.5 Flash-Lite.
+    - Security/compliance/architecture codes or dense multi-chunk context -> Amazon Nova 2 Lite (VPC & cost-optimal).
+    - General English fallback -> Amazon Nova 2 Lite.
+    """
+    from app.core.cache import extract_comparative_markers
+
+    reg = dict(providers or {})
+    reg.setdefault(default_provider.provider_name, default_provider)
+
+    pref = (model_preference or "auto").strip().lower()
+    if pref in ("bedrock", "gemini", "mock"):
+        chosen = reg.get(pref)
+        if chosen is None:
+            raise ValueError(
+                f"Requested model provider '{pref}' is unavailable; check server credentials."
+            )
+        return chosen, f"manual_{pref}"
+
+    if pref != "auto":
+        raise ValueError(f"Unsupported model_preference '{model_preference}'. Expected auto, bedrock, or gemini.")
+
+    has_bedrock = "bedrock" in reg
+    has_gemini = "gemini" in reg
+
+    if has_bedrock and has_gemini:
+        if lang in ("hi", "bn"):
+            return reg["gemini"], "auto_indic_gemini"
+        if extract_comparative_markers(query) or "table" in query.lower():
+            return reg["gemini"], "auto_comparison_gemini"
+        if _ENTERPRISE_COMPLIANCE_RE.search(query) or context_chars >= 3500:
+            return reg["bedrock"], "auto_enterprise_bedrock"
+        return reg["bedrock"], "auto_default_bedrock"
+
+    return default_provider, f"auto_only_{default_provider.provider_name}"
