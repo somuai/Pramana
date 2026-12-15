@@ -119,7 +119,11 @@ async def test_10_concurrent_users_api_chat_success_rate() -> None:
         return ok_flags
 
     limits = httpx.Limits(max_connections=32, max_keepalive_connections=16)
-    async with httpx.AsyncClient(base_url=base_url, timeout=60.0, limits=limits) as client:
+    bypass_token = os.environ.get("BENCHMARK_BYPASS_TOKEN", "").strip()
+    headers = {"X-Benchmark-Run": bypass_token} if bypass_token else {}
+    async with httpx.AsyncClient(
+        base_url=base_url, timeout=60.0, limits=limits, headers=headers
+    ) as client:
         per_user = await asyncio.gather(*(_run_user(client, idx) for idx in range(10)))
 
     flat = [flag for flags in per_user for flag in flags]
@@ -165,7 +169,11 @@ async def test_optimized_vs_baseline_p95_cold_and_warm_cache() -> None:
             )
         )
 
-    async with httpx.AsyncClient(base_url=base_url, timeout=90.0, limits=limits) as client:
+    bypass_token = os.environ.get("BENCHMARK_BYPASS_TOKEN", "").strip()
+    headers = {"X-Benchmark-Run": bypass_token} if bypass_token else {}
+    async with httpx.AsyncClient(
+        base_url=base_url, timeout=90.0, limits=limits, headers=headers
+    ) as client:
         # Warm HTTP/DB/ONNX connections before timing
         await _timed_post(client, _DISTINCT_COLD_QUERIES[0][0], "en", "baseline")
 

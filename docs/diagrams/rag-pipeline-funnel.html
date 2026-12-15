@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pramana · Hybrid RAG &amp; Voice Funnel</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #f5f5f5; --color-paper-2: #ececec;
+      --color-ink: #2d3142; --color-muted: #4f5d75; --color-soft: #5a6580;
+      --color-rule: rgba(45,49,66,0.12);
+      --color-accent: #bf4520; --color-accent-tint: rgba(191,69,32,0.08);
+      --color-link: #2e5aa8;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); min-height: 100vh; padding: 3rem 2rem; color: var(--color-ink); }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.65rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.75rem, 3vw + 1rem, 2.5rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.1; margin-bottom: 0.5rem; }
+    .subtitle { font-size: 0.95rem; line-height: 1.55; color: var(--color-muted); max-width: 62ch; }
+    .diagram-container { background: var(--color-paper-2); border-radius: 8px; border: 1px solid var(--color-rule); padding: 1.5rem; overflow-x: auto; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 1.5rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: #fff; border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { font-family: var(--font-mono); font-size: 0.5rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid rgba(45,49,66,0.08); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; }
+    .card-dot.ink { background: var(--color-ink); } .card-dot.muted { background: var(--color-muted); } .card-dot.coral { background: var(--color-accent); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: -0.005em; }
+    .card p { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <p class="header-eyebrow">Funnel · Diagram Design · Light Dotted Editorial</p>
+      <h1>Six-stage evidence &amp; voice grounding funnel</h1>
+      <p class="subtitle">Every voice or text request passes through progressive narrowing: exact/guarded cache bypass, multilingual hybrid retrieval, cross-encoder filtering, and a $0.00 abstention gate before single-pass OpenUI and speech streaming.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1000 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="rag-funnel-title rag-funnel-desc">
+        <title id="rag-funnel-title">Six-stage evidence and voice grounding funnel</title>
+        <desc id="rag-funnel-desc">Downward six-layer funnel showing multilingual voice and text ingestion, guarded corpus-versioned Redis caching, PostgreSQL 17 hybrid RRF search, Jina cross-encoder reranking, the Stage-1 0.45 abstention gate, and single-pass OpenUI plus parallel clause-boundary Edge-TTS delivery.</desc>
+        <defs>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+        </defs>
+
+        <!-- Dotted Editorial Ground -->
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
+
+        <!-- Left Vertical Funnel Axis -->
+        <line x1="76" y1="64" x2="76" y2="404" stroke="rgba(45,49,66,0.28)" stroke-width="1"/>
+        <polygon points="72,404 80,404 76,416" fill="rgba(45,49,66,0.45)"/>
+        <text x="56" y="240" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace"
+              letter-spacing="0.16em" text-anchor="middle" transform="rotate(-90 56 240)">NARROW CANDIDATES · ZERO UNVERIFIED TOKENS ↓</text>
+
+        <!-- Stage 1 (Widest): Voice / Text Input + Context Rewrite -->
+        <polygon points="116,48 764,48 736,112 144,112" fill="#ffffff" stroke="rgba(45,49,66,0.18)" stroke-width="1"/>
+        <text x="440" y="76" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">01 · Query &amp; Voice Input (EN · HI · BN)</text>
+        <text x="440" y="94" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Whisper small int8 (Silero VAD) · NFC norm · 4-turn rewrite</text>
+        <text x="780" y="84" fill="#5a6580" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.06em">100% queries enter</text>
+
+        <!-- Stage 2: Corpus-Versioned Guarded Two-Tier Cache -->
+        <polygon points="144,112 736,112 708,176 172,176" fill="#ececec" stroke="rgba(45,49,66,0.16)" stroke-width="1"/>
+        <text x="440" y="140" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">02 · Guarded Two-Tier Cache (v{corpus_version})</text>
+        <text x="440" y="158" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Tier-1 SHA-256 exact · Tier-2 >= 0.98 + ID/intent guard</text>
+        <!-- Cobalt fast-path exit stub -->
+        <line x1="728" y1="144" x2="772" y2="144" stroke="#2e5aa8" stroke-width="1.2" stroke-dasharray="3,2"/>
+        <circle cx="728" cy="144" r="3" fill="#2e5aa8"/>
+        <text x="780" y="140" fill="#2e5aa8" font-size="9" font-weight="600" font-family="'Geist Mono', monospace" letter-spacing="0.06em">CACHE HIT -> $0.00</text>
+        <text x="780" y="155" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace">~3 ms · skips DB + LLM</text>
+
+        <!-- Stage 3: Hybrid Search + Dynamic Needle Boost -->
+        <polygon points="172,176 708,176 680,240 200,240" fill="#ffffff" stroke="rgba(45,49,66,0.18)" stroke-width="1"/>
+        <text x="440" y="204" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">03 · PG17 Hybrid Retrieval + RRF (k=60)</text>
+        <text x="440" y="222" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">halfvec(384) HNSW (25) + 'simple'/pg_trgm (25) + needle boost</text>
+        <text x="780" y="212" fill="#5a6580" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.06em">top-20 candidates</text>
+
+        <!-- Stage 4: Cross-Encoder + Neighbor Expansion -->
+        <polygon points="200,240 680,240 652,304 228,304" fill="#ececec" stroke="rgba(45,49,66,0.16)" stroke-width="1"/>
+        <text x="440" y="268" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">04 · Cross-Encoder + Sibling Context</text>
+        <text x="440" y="286" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Jina v2 (AsyncDynamicBatcher B=64) -> chunk +/- 1</text>
+        <text x="780" y="276" fill="#5a6580" font-size="9" font-family="'Geist Mono', monospace" letter-spacing="0.06em">top-5 + table context</text>
+
+        <!-- Stage 5 (FOCAL — Coral Accent): Stage-1 Pre-LLM Abstention Gate -->
+        <polygon points="228,304 652,304 624,368 256,368" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="440" y="332" fill="#bf4520" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">05 · Stage-1 Abstention Gate (&lt; 0.45)</text>
+        <text x="440" y="350" fill="#2d3142" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">max(top-5 score) >= 0.45 unlocks LLM generation</text>
+        <!-- Coral block exit stub -->
+        <line x1="644" y1="336" x2="772" y2="336" stroke="#bf4520" stroke-width="1.2" stroke-dasharray="3,2"/>
+        <circle cx="644" cy="336" r="3" fill="#bf4520"/>
+        <text x="780" y="332" fill="#bf4520" font-size="9" font-weight="600" font-family="'Geist Mono', monospace" letter-spacing="0.06em">ABSTAIN -> $0.00</text>
+        <text x="780" y="347" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace">AbstentionCallout card</text>
+
+        <!-- Stage 6 (Narrow Apex): Single-Pass OpenUI + Parallel Voice -->
+        <polygon points="256,368 624,368 596,432 284,432" fill="#ffffff" stroke="#2d3142" stroke-width="1.1"/>
+        <text x="440" y="396" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">06 · Single-Pass OpenUI + Clause TTS</text>
+        <text x="440" y="414" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">[doc, p.X] verified · Edge-TTS EN/HI/BN stream</text>
+        <text x="780" y="404" fill="#2d3142" font-size="9" font-weight="600" font-family="'Geist Mono', monospace" letter-spacing="0.06em">grounded UI + audio</text>
+
+        <!-- Footnote -->
+        <text x="440" y="464" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif" text-anchor="middle" font-style="italic">Evidence narrows top-to-bottom so out-of-corpus prompts stop before spending LLM tokens.</text>
+
+        <!-- Legend -->
+        <line x1="40" y1="492" x2="960" y2="492" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <text x="40" y="512" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="40" y="524" width="16" height="12" fill="#ffffff" stroke="rgba(45,49,66,0.28)" stroke-width="1"/>
+        <text x="64" y="534" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Active pipeline stage</text>
+
+        <rect x="212" y="524" width="16" height="12" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1"/>
+        <text x="236" y="534" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Focal Stage-1 grounding gate (0.45 cutoff)</text>
+
+        <line x1="500" y1="530" x2="524" y2="530" stroke="#2e5aa8" stroke-width="1.4" stroke-dasharray="3,2"/>
+        <text x="532" y="534" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Fast-path cache exit (~3 ms, $0.00)</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">ZERO-COST EXITS</p>
+        <div class="card-header"><span class="card-dot coral"></span><h3>Two filters guard LLM spend</h3></div>
+        <p>Layer 02 returns exact or guarded semantic matches in ~3 ms, and Layer 05 rejects out-of-corpus queries whenever max cross-encoder confidence drops below 0.45.</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">NEEDLE PRECISION</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>Controls survive dense overlap</h3></div>
+        <p>Layer 02 checks control identifiers (such as SC-7(4) vs. SC-7(5)) and comparative intent before accepting Tier-2 hits, while Layer 03 boosts exact codes inside RRF.</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">SINGLE-PASS STREAM</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>Visuals and voice stay synced</h3></div>
+        <p>Layer 06 strips OpenUI DSL tokens and verifies every [doc, p. X] citation against Top-5 chunks while dispatching completed clauses to Edge-TTS concurrently.</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

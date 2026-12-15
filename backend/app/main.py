@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 import structlog
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.api.chat_http import router as chat_http_router
 from app.api.chat_ws import router as chat_ws_router
@@ -23,6 +24,7 @@ from app.core.db import (
     verify_schema_embedding_dim,
 )
 from app.core.logging import configure_logging_and_telemetry, instrument_fastapi
+from app.core.rate_limit import SlidingWindowRateLimiter
 from app.core.redis import check_redis_health, create_redis_client
 from app.generation.llm_gateway import build_llm_provider
 from app.ingestion.service import auto_seed_if_empty
@@ -79,6 +81,11 @@ async def lifespan(app: FastAPI):
     )
     stt_service = STTService.from_settings(settings)
     tts_service = TTSService.from_settings(settings)
+    rate_limiter = SlidingWindowRateLimiter(
+        redis_client=redis_client,
+        enabled=settings.rate_limit_enabled,
+        benchmark_bypass_token=settings.benchmark_bypass_token,
+    )
 
     app.state.settings = settings
     app.state.llm_provider = llm_provider
@@ -90,6 +97,7 @@ async def lifespan(app: FastAPI):
     app.state.reranker = reranker
     app.state.stt_service = stt_service
     app.state.tts_service = tts_service
+    app.state.rate_limiter = rate_limiter
 
     if settings.auto_seed_corpus:
         await auto_seed_if_empty(pool, embedder, settings.seed_corpus_dir)
@@ -108,6 +116,35 @@ app = FastAPI(
     version="0.2.0",
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def sliding_window_rate_limit(request: Request, call_next):
+    """Enforce Redis sliding-window rate limits and attach X-RateLimit-* headers."""
+    limiter = getattr(request.app.state, "rate_limiter", None)
+    if limiter is None:
+        return await call_next(request)
+    decision = await limiter.check_http(request)
+    if decision is None:
+        return await call_next(request)
+    if not decision.allowed:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "detail": (
+                    f"Rate limit exceeded for '{decision.rule.name}'. "
+                    f"Retry after {decision.retry_after}s."
+                ),
+                "bucket": decision.rule.name,
+                "retry_after": decision.retry_after,
+            },
+            headers=decision.headers(),
+        )
+    response = await call_next(request)
+    for header_name, header_val in decision.headers().items():
+        response.headers[header_name] = header_val
+    return response
+
 
 app.add_middleware(
     CORSMiddleware,

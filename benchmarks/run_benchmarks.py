@@ -255,7 +255,11 @@ async def run_benchmarks(
     report_path: Path,
 ) -> dict[str, Any]:
     limits = httpx.Limits(max_connections=max(32, users * 4), max_keepalive_connections=32)
-    async with httpx.AsyncClient(base_url=base_url, timeout=180.0, limits=limits) as client:
+    bypass_token = os.environ.get("BENCHMARK_BYPASS_TOKEN", "").strip()
+    headers = {"X-Benchmark-Run": bypass_token} if bypass_token else {}
+    async with httpx.AsyncClient(
+        base_url=base_url, timeout=180.0, limits=limits, headers=headers
+    ) as client:
         health = (await client.get("/api/health")).json()
         active_provider = str(health.get("active_llm_provider", "mock"))
         if provider != "auto" and provider != active_provider:

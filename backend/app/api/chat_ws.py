@@ -299,6 +299,23 @@ async def chat_websocket(websocket: WebSocket) -> None:
                 )
                 continue
 
+            rate_limiter = getattr(websocket.app.state, "rate_limiter", None)
+            if rate_limiter is not None:
+                decision = await rate_limiter.check_ws_message(websocket)
+                if not decision.allowed:
+                    await send_frame(
+                        {
+                            "type": "error",
+                            "status_code": 429,
+                            "detail": (
+                                f"Rate limit exceeded for WebSocket chat. "
+                                f"Retry after {decision.retry_after}s."
+                            ),
+                            "retry_after": decision.retry_after,
+                        }
+                    )
+                    continue
+
             if active_turn_task is not None and not active_turn_task.done():
                 await cancel_active_tts()
                 active_turn_task.cancel()

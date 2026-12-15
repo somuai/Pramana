@@ -12,11 +12,11 @@ Pramana is a production-grade Enterprise AI Knowledge Assistant combining multil
 
 ---
 
-## 2. Streaming RAG, Guarded Cache & Parallel Voice Sequence
+## 2. Six-Stage Evidence & Voice Grounding Funnel
 
-![Streaming Hybrid RAG, Two-Tier Cache and Parallel Voice Sequence](./diagrams/rag-voice-sequence.svg)
+![Six-Stage Evidence and Voice Grounding Funnel](./diagrams/rag-pipeline-funnel.svg)
 
-*Interactive dark-paper sequence view: [rag-voice-sequence.html](./diagrams/rag-voice-sequence.html)*
+*Interactive funnel view (with zero-cost exits & precision cards): [rag-pipeline-funnel.html](./diagrams/rag-pipeline-funnel.html)*
 
 1. **Contextual Follow-Up Rewriting:** Prior user turns (`chat_messages`) are condensed into a standalone retrieval query (`raw_query` → `rewritten_query`) without passing prior assistant claims as factual evidence.
 2. **Corpus-Versioned Two-Tier Cache:** Reads live `corpus_version` from PostgreSQL 17 (`v{corpus_version}:{lang}:*`). Tier 1 exact keys check SHA-256 pre-embed; Tier 2 semantic keys require `>= 0.98` cosine similarity **plus** identical extracted control/numeric identifiers (`SC-7(4)` ≠ `SC-7(5)`) and comparative intent markers.

@@ -91,7 +91,9 @@ async def run_evals(
         except Exception:
             pass
 
-    async with httpx.AsyncClient(base_url=base_url, timeout=60.0) as client:
+    bypass_token = os.environ.get("BENCHMARK_BYPASS_TOKEN", "").strip()
+    headers = {"X-Benchmark-Run": bypass_token} if bypass_token else {}
+    async with httpx.AsyncClient(base_url=base_url, timeout=60.0, headers=headers) as client:
         health = (await client.get("/api/health")).json()
         active_provider = health.get("active_llm_provider", "unknown")
         if provider != "auto" and provider != active_provider:

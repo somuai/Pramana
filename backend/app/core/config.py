@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     auto_seed_corpus: bool = Field(default=True, alias="AUTO_SEED_CORPUS")
     seed_corpus_dir: str = Field(default="/app/data/corpus", alias="SEED_CORPUS_DIR")
 
+    # Rate Limiting & Internal Benchmark Bypass
+    rate_limit_enabled: bool = Field(default=True, alias="RATE_LIMIT_ENABLED")
+    benchmark_bypass_token: str = Field(default="", alias="BENCHMARK_BYPASS_TOKEN")
+
     # Observability
     log_level: str = Field(default="INFO", alias="LOG_LEVEL")
     otel_service_name: str = Field(
