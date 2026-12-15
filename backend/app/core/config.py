@@ -69,12 +69,15 @@ class Settings(BaseSettings):
     request_token_budget: int = Field(default=32000, alias="REQUEST_TOKEN_BUDGET")
 
     # Voice (STT / TTS)
-    stt_provider: Literal["faster_whisper", "gemini"] = Field(
-        default="faster_whisper", alias="STT_PROVIDER"
+    stt_provider: Literal["auto", "faster_whisper", "gemini"] = Field(
+        default="auto", alias="STT_PROVIDER"
     )
     whisper_model: str = Field(default="small", alias="WHISPER_MODEL")
     whisper_compute_type: str = Field(default="int8", alias="WHISPER_COMPUTE_TYPE")
     preload_stt: bool = Field(default=False, alias="PRELOAD_STT")
+    gemini_stt_model: str = Field(
+        default="gemini-3.5-flash-lite", alias="GEMINI_STT_MODEL"
+    )
     tts_provider: Literal["edge", "gemini", "mock"] = Field(
         default="edge", alias="TTS_PROVIDER"
     )
@@ -152,6 +155,21 @@ def resolve_llm_provider(settings: Settings) -> Literal["bedrock", "gemini", "mo
     if settings.gemini_api_key.strip():
         return "gemini"
     return "mock"
+
+
+def resolve_stt_provider(settings: Settings) -> Literal["faster_whisper", "gemini"]:
+    """Resolve active STT provider: prefer zero-RAM Gemini STT when GEMINI_API_KEY is set."""
+    if settings.stt_provider == "gemini":
+        if not settings.gemini_api_key.strip():
+            raise RuntimeError(
+                "STT_PROVIDER=gemini was explicitly set, but GEMINI_API_KEY is empty."
+            )
+        return "gemini"
+    if settings.stt_provider == "faster_whisper":
+        return "faster_whisper"
+    if settings.gemini_api_key.strip():
+        return "gemini"
+    return "faster_whisper"
 
 
 @lru_cache(maxsize=1)

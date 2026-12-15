@@ -17,12 +17,31 @@ import av
 import numpy as np
 import structlog
 
+from app.core.config import resolve_stt_provider
 from app.voice.lang import SupportedLang, detect_query_language
 
 if TYPE_CHECKING:
     from app.core.config import Settings
 
 logger = structlog.get_logger(__name__)
+
+_AUDIO_MIME_BY_SUFFIX: dict[str, str] = {
+    ".webm": "audio/webm",
+    ".wav": "audio/wav",
+    ".ogg": "audio/ogg",
+    ".opus": "audio/opus",
+    ".mp3": "audio/mpeg",
+    ".mp4": "audio/mp4",
+    ".m4a": "audio/m4a",
+    ".aac": "audio/aac",
+    ".flac": "audio/flac",
+}
+
+_WHISPER_INITIAL_PROMPT: dict[str, str] = {
+    "en": "Enterprise technical security policy query in English.",
+    "hi": "यह प्रश्न हिंदी देवनागरी लिपि में है।",
+    "bn": "এই প্রশ্নটি বাংলা ভাষায় জিজ্ঞাসা করা হয়েছে।",
+}
 
 
 @dataclass(slots=True)
@@ -57,8 +76,10 @@ def _guess_audio_suffix_and_mime(filename: str) -> tuple[str, str]:
     suffix = Path(filename or "audio.webm").suffix.lower()
     if not suffix or len(suffix) > 10:
         suffix = ".webm"
+    if suffix in _AUDIO_MIME_BY_SUFFIX:
+        return suffix, _AUDIO_MIME_BY_SUFFIX[suffix]
     mime_type, _ = mimetypes.guess_type(f"audio{suffix}")
-    if not mime_type:
+    if not mime_type or not mime_type.startswith("audio/"):
         mime_type = "audio/webm"
     return suffix, mime_type
 
@@ -107,16 +128,25 @@ class STTService:
 
     def __init__(
         self,
-        provider: Literal["faster_whisper", "gemini"] | None = None,
+        provider: Literal["auto", "faster_whisper", "gemini"] | None = None,
         model_size: str = "small",
         compute_type: str = "int8",
         device: str = "cpu",
         preload: bool = False,
         hf_home: str | None = None,
         gemini_api_key: str | None = None,
-        gemini_model: str = "gemini-3.5-transcribe",
+        gemini_model: str = "gemini-3.5-flash-lite",
     ) -> None:
-        resolved_provider = provider or os.environ.get("STT_PROVIDER", "faster_whisper")
+        raw_provider = provider or "faster_whisper"
+        resolved_key = (
+            gemini_api_key
+            if gemini_api_key is not None
+            else os.environ.get("GEMINI_API_KEY", "")
+        )
+        if raw_provider == "auto":
+            resolved_provider = "gemini" if resolved_key.strip() else "faster_whisper"
+        else:
+            resolved_provider = raw_provider
         if resolved_provider not in ("faster_whisper", "gemini"):
             raise ValueError(f"Unsupported STT_PROVIDER: {resolved_provider}")
 
@@ -126,11 +156,7 @@ class STTService:
         self.device = device
         self.preload = preload
         self.hf_home = hf_home or os.environ.get("HF_HOME", "/app/.cache/huggingface")
-        self.gemini_api_key = (
-            gemini_api_key
-            if gemini_api_key is not None
-            else os.environ.get("GEMINI_API_KEY", "")
-        )
+        self.gemini_api_key = resolved_key
         self.gemini_model = gemini_model
 
         self._model: Any = None
@@ -139,16 +165,20 @@ class STTService:
 
         if self.preload and self.provider == "faster_whisper":
             self._ensure_whisper_model()
+        elif self.provider == "gemini" and self.gemini_api_key.strip():
+            self._ensure_genai_client()
 
     @classmethod
     def from_settings(cls, settings: Settings) -> STTService:
         """Instantiate STTService from runtime Settings."""
+        resolved = resolve_stt_provider(settings)
         return cls(
-            provider=settings.stt_provider,
+            provider=resolved,
             model_size=settings.whisper_model,
             compute_type=settings.whisper_compute_type,
             preload=settings.preload_stt,
             gemini_api_key=settings.gemini_api_key,
+            gemini_model=settings.gemini_stt_model,
         )
 
     @property
@@ -168,12 +198,24 @@ class STTService:
             from faster_whisper import WhisperModel
 
             t0 = time.perf_counter()
-            self._model = WhisperModel(
-                self.model_size,
-                device=self.device,
-                compute_type=self.compute_type,
-                download_root=self.hf_home,
-            )
+            cached_repo = Path(self.hf_home) / f"models--Systran--faster-whisper-{self.model_size}"
+            local_only = cached_repo.exists()
+            try:
+                self._model = WhisperModel(
+                    self.model_size,
+                    device=self.device,
+                    compute_type=self.compute_type,
+                    download_root=self.hf_home,
+                    local_files_only=local_only,
+                    cpu_threads=4,
+                )
+            except TypeError:
+                self._model = WhisperModel(
+                    self.model_size,
+                    device=self.device,
+                    compute_type=self.compute_type,
+                    download_root=self.hf_home,
+                )
             load_ms = round((time.perf_counter() - t0) * 1000.0, 2)
             logger.info(
                 "stt_whisper_model_loaded",
@@ -223,10 +265,13 @@ class STTService:
         if audio_np.size < 1600 and not is_mock_model:
             raise ValueError("Recording was too short or silent. Please hold and speak a full question.")
 
+        initial_prompt = _WHISPER_INITIAL_PROMPT.get(whisper_lang) if whisper_lang else None
         segments, info = model.transcribe(
             audio_np,
             language=whisper_lang,
             vad_filter=True,
+            beam_size=1,
+            initial_prompt=initial_prompt,
         )
         text = _collect_segments_text(segments)
         if not text:
@@ -235,6 +280,8 @@ class STTService:
                 audio_np,
                 language=whisper_lang,
                 vad_filter=False,
+                beam_size=1,
+                initial_prompt=initial_prompt,
             )
             text = _collect_segments_text(segments_novad)
             info = info_novad
@@ -253,14 +300,31 @@ class STTService:
         _, mime_type = _guess_audio_suffix_and_mime(filename)
         audio_b64 = base64.b64encode(audio_bytes).decode("ascii")
 
-        hint_clause = (
-            f" Language hint: {lang_hint}."
-            if lang_hint in ("en", "hi", "bn")
-            else " Supported languages: English (en), Hindi Devanagari (hi), or Bengali (bn)."
-        )
+        if lang_hint == "hi":
+            hint_clause = (
+                " Language hint: Hindi. Write Hindi words strictly in Devanagari script (हिन्दी); "
+                "preserve only English technical acronyms such as SSO, MFA, JIT in Latin if spoken."
+            )
+        elif lang_hint == "bn":
+            hint_clause = (
+                " Language hint: Bengali. Write Bengali words strictly in Bengali Unicode script (বাংলা); "
+                "NEVER romanize Bengali words into Latin script (preserve English technical acronyms like SSO, MFA, JIT in Latin if spoken)."
+            )
+        elif lang_hint == "en":
+            hint_clause = " Language hint: English."
+        else:
+            hint_clause = (
+                " Supported languages: English (en), Hindi (hi), and Bengali (bn). "
+                "CRITICAL SCRIPT RULE: If Hindi or Hinglish is spoken, ALWAYS write Hindi words in Devanagari Unicode script "
+                "(e.g. 'privileged admin का session कितने घंटे का है?'); "
+                "if Bengali or Banglish is spoken, ALWAYS write Bengali words in Bengali Unicode script "
+                "(e.g. 'privileged admin session এর মেয়াদ কত ঘণ্টা?'). "
+                "NEVER transliterate Hindi ('kitne', 'kya', 'kahan', 'kaise') or Bengali ('koto', 'er', 'ki', 'kothay') into Latin letters."
+            )
+
         prompt = (
             "Transcribe the spoken audio verbatim in its original language script. "
-            "Output ONLY the transcript text with no commentary or timestamps."
+            "Output ONLY the clean transcript text with no commentary, timestamps, or quotes."
             f"{hint_clause}"
         )
 
@@ -276,6 +340,13 @@ class STTService:
 
         text = str(getattr(interaction, "output_text", "") or "").strip()
         if not text:
+            for step in getattr(interaction, "steps", None) or []:
+                if getattr(step, "type", None) == "model_output":
+                    for item in getattr(step, "content", None) or []:
+                        item_txt = getattr(item, "text", None)
+                        if item_txt:
+                            text = (text + " " + str(item_txt)).strip()
+        if not text:
             outputs = getattr(interaction, "outputs", None) or []
             parts: list[str] = []
             for out in outputs:
@@ -283,6 +354,11 @@ class STTService:
                 if out_txt:
                     parts.append(str(out_txt))
             text = " ".join(parts).strip()
+
+        if not text:
+            raise ValueError(
+                "Could not detect clear speech in the recording. Please speak clearly and try again."
+            )
 
         detected = _resolve_language(text, lang_hint)
         return text, detected

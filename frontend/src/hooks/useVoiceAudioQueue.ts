@@ -325,7 +325,10 @@ export function useVoiceAudioQueue() {
         stopPromiseResolveRef.current = null;
         if (!resolver) return;
 
-        if (blob.size === 0) {
+        if (blob.size < 250) {
+          setMicError(
+            "Recording was too short or silent. Speak clearly for at least 1 second, then click Send Voice.",
+          );
           resolver(null);
           return;
         }

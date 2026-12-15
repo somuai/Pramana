@@ -287,18 +287,27 @@ export function useChatWebSocket(options: UseChatWebSocketOptions = {}) {
         return true;
       }
       connect();
-      const targetWs = wsRef.current;
-      if (targetWs && targetWs.readyState === WebSocket.CONNECTING) {
-        const onOpenOnce = () => {
-          targetWs.removeEventListener("open", onOpenOnce);
-          targetWs.send(JSON.stringify(payload));
-        };
-        targetWs.addEventListener("open", onOpenOnce);
-        return true;
-      }
-      return false;
+      const deadline = Date.now() + 2500;
+      const pollWait = () => {
+        const current = wsRef.current;
+        if (current && current.readyState === WebSocket.OPEN) {
+          current.send(JSON.stringify(payload));
+          return;
+        }
+        if (Date.now() < deadline && !unmountedRef.current) {
+          window.setTimeout(pollWait, 60);
+        } else {
+          updateActiveTurn((turn) => ({
+            ...turn,
+            isStreaming: false,
+            error: "Unable to connect to streaming WebSocket. Please retry.",
+          }));
+        }
+      };
+      window.setTimeout(pollWait, 60);
+      return true;
     },
-    [connect],
+    [connect, updateActiveTurn],
   );
 
   const sendQuery = React.useCallback(

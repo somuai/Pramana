@@ -251,3 +251,44 @@ async def test_stream_tts_queue_barge_in_cancellation() -> None:
     assert emitted[0][0] == 0
     assert len(emitted[0][2]) > 0
     assert "First clause" in emitted[0][3]
+
+
+@pytest.mark.asyncio
+async def test_stt_auto_provider_webm_mime_and_native_scripts() -> None:
+    from app.core.config import resolve_stt_provider
+    from app.voice.stt import STTService, _guess_audio_suffix_and_mime
+
+    assert _guess_audio_suffix_and_mime("audio.webm") == (".webm", "audio/webm")
+    assert _guess_audio_suffix_and_mime("voice.ogg") == (".ogg", "audio/ogg")
+
+    cfg_with_key = Settings(
+        DATABASE_URL="postgresql://u:p@localhost:5432/db",
+        REDIS_URL="redis://localhost:6379/0",
+        STT_PROVIDER="auto",
+        GEMINI_API_KEY="test-key",
+    )
+    assert resolve_stt_provider(cfg_with_key) == "gemini"
+
+    cfg_no_key = Settings(
+        DATABASE_URL="postgresql://u:p@localhost:5432/db",
+        REDIS_URL="redis://localhost:6379/0",
+        STT_PROVIDER="auto",
+        GEMINI_API_KEY="",
+    )
+    assert resolve_stt_provider(cfg_no_key) == "faster_whisper"
+
+    recorded_inputs: list[dict] = []
+
+    class FakeInteractions:
+        async def create(self, **kwargs):
+            recorded_inputs.append(kwargs)
+            return SimpleNamespace(output_text="कर्मचारियों को कितने अवकाश मिलते हैं?")
+
+    svc = STTService(provider="gemini", gemini_api_key="test-key")
+    svc._genai_client = SimpleNamespace(aio=SimpleNamespace(interactions=FakeInteractions()))
+    res = await svc.transcribe_bytes(b"\x1a\x45\xdf\xa3webm", filename="mic.webm", lang_hint=None)
+
+    assert recorded_inputs[0]["model"] == "gemini-3.5-flash-lite"
+    assert recorded_inputs[0]["input"][0]["mime_type"] == "audio/webm"
+    assert res.detected_lang == "hi"
+    assert "अवकाश" in res.text
