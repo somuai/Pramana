@@ -28,7 +28,7 @@ from app.generation.openui_prompt import OPENUI_SYSTEM_PROMPT_PREFIX, build_user
 from app.generation.openui_stream import OpenUIStreamProcessor
 from app.retrieval.contextualizer import contextualize_query
 from app.retrieval.embedder import EmbedderService
-from app.retrieval.hybrid import RetrievedChunk, extract_needle_tokens, hybrid_retrieve
+from app.retrieval.hybrid import RetrievedChunk, hybrid_retrieve
 from app.retrieval.reranker import RerankerService
 from app.voice.lang import detect_query_language
 
@@ -312,18 +312,12 @@ async def run_rag_pipeline(
         embed_ms = (time.perf_counter() - t_emb_start) * 1000.0
 
         if mode == "optimized":
-            # Never match fuzzy Tier-2 semantic cache when exact policy/control needles appear
-            # (e.g. SC-7(4) vs SC-7(5) have >=0.96 dense cosine similarity but distinct controls).
-            has_needles = bool(extract_needle_tokens(retrieval_query))
-            t2_hit = (
-                None
-                if has_needles
-                else await cache.get_tier2_semantic(
-                    corpus_version=corpus_version,
-                    lang=effective_lang,
-                    query_embedding=query_vec,
-                    document_ids=document_ids,
-                )
+            t2_hit = await cache.get_tier2_semantic(
+                corpus_version=corpus_version,
+                lang=effective_lang,
+                query_embedding=query_vec,
+                document_ids=document_ids,
+                query_text=retrieval_query,
             )
             if t2_hit is not None:
                 p = t2_hit.payload

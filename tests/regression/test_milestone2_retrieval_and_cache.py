@@ -189,3 +189,66 @@ async def test_two_tier_cache_and_corpus_version_invalidation_e2e() -> None:
     finally:
         await redis_client.aclose()
         await pool.close()
+
+
+@pytest.mark.asyncio
+async def test_tier2_identifier_and_comparative_intent_guard() -> None:
+    """Prove Tier-2 rejects SC-7(4) vs SC-7(5) / comparative drift while hitting true paraphrases."""
+    settings = get_settings()
+    assert settings.semantic_cache_threshold == pytest.approx(0.98)
+
+    pool = await create_db_pool(settings.database_url)
+    redis_client = create_redis_client(settings.redis_url)
+    try:
+        # Use an isolated synthetic version epoch so unit cache probes never pollute live UI cache keys
+        corpus_ver = (await get_corpus_version(pool)) + 9999
+        cache = TwoTierCache(
+            redis_client=redis_client,
+            semantic_threshold=settings.semantic_cache_threshold,
+        )
+
+        vec_sc7_4 = [1.0] + [0.0] * 383
+        vec_high_cos = [0.995] + [0.0998] + [0.0] * 382  # cos ~ 0.995 >= 0.98
+
+        cached_q = "What does NIST control SC-7(4) require for External Telecommunications Services?"
+        await cache.set_both(
+            corpus_version=corpus_ver,
+            lang="en",
+            query=cached_q,
+            query_embedding=vec_sc7_4,
+            payload={
+                "openui_text": 'root = AnswerProse("SC-7(4)", "Alternate telecommunications services.", null)',
+                "citations": [],
+                "abstained": False,
+            },
+        )
+
+        # True paraphrase sharing exact identifier SC-7(4) -> hits Tier 2
+        paraphrase_q = "Explain the requirements for NIST control SC-7(4)"
+        hit = await cache.get_tier2_semantic(
+            corpus_ver, "en", vec_high_cos, query_text=paraphrase_q
+        )
+        assert hit is not None and hit.tier == "tier2_semantic"
+
+        # Distinct control ID + comparative intent -> MUST MISS even at cos ~ 0.995
+        followup_q = "What does NIST control SC-7(5) require, and compare both with SC-7(4)?"
+        miss_diff_code = await cache.get_tier2_semantic(
+            corpus_ver, "en", vec_high_cos, query_text=followup_q
+        )
+        assert miss_diff_code is None
+
+        # Same control ID + added comparative intent -> MUST MISS
+        miss_cmp = await cache.get_tier2_semantic(
+            corpus_ver, "en", vec_high_cos, query_text="Compare NIST control SC-7(4) versus baseline"
+        )
+        assert miss_cmp is None
+
+        # Cosine < 0.98 (e.g. 0.97) -> MUST MISS under raised 0.98 threshold
+        vec_097 = [0.97, 0.2431] + [0.0] * 382
+        miss_below_threshold = await cache.get_tier2_semantic(
+            corpus_ver, "en", vec_097, query_text=paraphrase_q
+        )
+        assert miss_below_threshold is None
+    finally:
+        await redis_client.aclose()
+        await pool.close()

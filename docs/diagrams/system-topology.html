@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pramana · System Topology</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper: #f5f5f5; --color-paper-2: #ececec;
+      --color-ink: #2d3142; --color-muted: #4f5d75; --color-soft: #5a6580;
+      --color-rule: rgba(45,49,66,0.12);
+      --color-accent: #bf4520; --color-accent-tint: rgba(191,69,32,0.08);
+      --color-link: #2e5aa8;
+      --font-sans: 'Geist', system-ui, sans-serif;
+      --font-serif: 'Instrument Serif', serif;
+      --font-mono: 'Geist Mono', ui-monospace, monospace;
+    }
+    body { font-family: var(--font-sans); background: var(--color-paper); min-height: 100vh; padding: 3rem 2rem; color: var(--color-ink); }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .header { margin-bottom: 2rem; }
+    .header-eyebrow { font-family: var(--font-mono); font-size: 0.66rem; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.65rem; }
+    h1 { font-family: var(--font-serif); font-size: clamp(1.75rem, 3vw + 1rem, 2.5rem); font-weight: 400; letter-spacing: -0.02em; line-height: 1.1; margin-bottom: 0.5rem; }
+    .subtitle { font-size: 0.95rem; line-height: 1.55; color: var(--color-muted); max-width: 62ch; }
+    .diagram-container { background: var(--color-paper-2); border-radius: 8px; border: 1px solid var(--color-rule); padding: 1.5rem; overflow-x: auto; }
+    svg { width: 100%; min-width: 960px; display: block; }
+    .cards { display: grid; grid-template-columns: 1.1fr 1fr 0.9fr; gap: 1rem; margin-top: 1.5rem; }
+    @media (max-width: 820px) { .cards { grid-template-columns: 1fr; } }
+    .card { background: #fff; border-radius: 6px; border: 1px solid var(--color-rule); padding: 1.25rem; }
+    .card .eyebrow { font-family: var(--font-mono); font-size: 0.5rem; letter-spacing: 0.18em; text-transform: uppercase; color: var(--color-muted); margin-bottom: 0.5rem; }
+    .card-header { display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.75rem; padding-bottom: 0.75rem; border-bottom: 1px solid rgba(45,49,66,0.08); }
+    .card-dot { width: 7px; height: 7px; border-radius: 50%; }
+    .card-dot.ink { background: var(--color-ink); } .card-dot.muted { background: var(--color-muted); } .card-dot.coral { background: var(--color-accent); }
+    .card h3 { font-size: 0.875rem; font-weight: 600; letter-spacing: -0.005em; }
+    .card p { color: var(--color-muted); font-size: 0.8125rem; line-height: 1.55; }
+    @media print { .diagram-container { overflow-x: visible; } svg { min-width: 0; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <p class="header-eyebrow">Architecture · Diagram Design · Light Dotted Editorial</p>
+      <h1>Pramana high-level system topology</h1>
+      <p class="subtitle">Async FastAPI orchestrates contextual rewriting, two-tier Redis caching, micro-batched ONNX inference, PostgreSQL 17 hybrid retrieval, and parallel voice I/O.</p>
+    </div>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1040 536" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="system-topology-title system-topology-desc">
+        <title id="system-topology-title">Pramana high-level system topology</title>
+        <desc id="system-topology-desc">Editorial system architecture diagram showing React UI and Whisper/Edge-TTS connecting through FastAPI core into contextual query rewriting, ONNX micro-batchers, Redis cache, PostgreSQL 17, and cloud LLMs.</desc>
+        <defs>
+          <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+            <circle cx="1" cy="1" r="0.9" fill="rgba(45,49,66,0.10)"/>
+          </pattern>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+          </marker>
+          <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/>
+          </marker>
+        </defs>
+
+        <!-- Dotted Editorial Ground -->
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+        <rect width="100%" height="100%" fill="url(#dots)" opacity="0.55"/>
+
+        <!-- Zones (drawn first) -->
+        <rect x="280" y="56" width="436" height="396" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <rect x="296" y="60" width="144" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="368" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">FASTAPI ASYNC CORE</text>
+
+        <rect x="756" y="56" width="244" height="396" rx="8"
+              fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.12)" stroke-width="0.8"/>
+        <rect x="772" y="60" width="148" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="846" y="69" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">STATE &amp; CLOUD LLM</text>
+
+        <!-- Orthogonal Connectors (drawn before nodes; r=8 elbows, fanned ports >=12px) -->
+        <!-- UI (216,176) -> API left port 1 (304,228) -->
+        <path d="M 216,176 H 252 Q 260,176 260,184 V 220 Q 260,228 268,228 H 304"
+              fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+        <!-- VOICE (216,320) -> API left port 2 (304,264) -->
+        <path d="M 216,320 H 252 Q 260,320 260,312 V 272 Q 260,264 268,264 H 304"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- API left port 3 (304,280) -> VOICE bottom port (216,344) [parallel TTS] -->
+        <path d="M 304,280 H 276 Q 268,280 268,288 V 336 Q 268,344 260,344 H 216"
+              fill="none" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#arrow)"/>
+
+        <!-- API right port 1 (464,224) -> Query Rewriter (528,128) -->
+        <path d="M 464,224 H 488 Q 496,224 496,216 V 136 Q 496,128 504,128 H 528"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- API right port 2 (464,252) -> ONNX DynamicBatcher (528,252) [FOCAL #1] -->
+        <line x1="464" y1="252" x2="528" y2="252" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <!-- API right port 3 (464,280) -> 2-Stage Gate (528,376) -->
+        <path d="M 464,280 H 488 Q 496,280 496,288 V 368 Q 496,376 504,376 H 528"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+
+        <!-- CTX -> Redis -->
+        <line x1="688" y1="128" x2="784" y2="128" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#arrow)"/>
+        <!-- DynamicBatcher -> PostgreSQL 17 [FOCAL path continuation] -->
+        <line x1="688" y1="252" x2="784" y2="252" stroke="#bf4520" stroke-width="1.4" marker-end="url(#arrow-accent)"/>
+        <!-- 2-Stage Gate -> LLMGateway -->
+        <line x1="688" y1="376" x2="784" y2="376" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#arrow-link)"/>
+
+        <!-- Arrow Label Masks (6-10px off line) -->
+        <rect x="220" y="156" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="248" y="165" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">WS / REST</text>
+
+        <rect x="224" y="348" width="60" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="254" y="357" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">STT / TTS</text>
+
+        <rect x="468" y="232" width="52" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="494" y="241" fill="#bf4520" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">COALESCE</text>
+
+        <rect x="708" y="108" width="56" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="736" y="117" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">TIER 1+2</text>
+
+        <rect x="704" y="232" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="736" y="241" fill="#bf4520" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">HNSW + FTS</text>
+
+        <rect x="704" y="356" width="64" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="736" y="365" fill="#2e5aa8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">OPENUI 1.0</text>
+
+        <!-- Node 1: UI -->
+        <rect x="40" y="140" width="176" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="40" y="140" width="176" height="72" rx="6" fill="#ffffff" stroke="#5a6580" stroke-width="1"/>
+        <rect x="48" y="148" width="28" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="62" y="157" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">UI</text>
+        <text x="128" y="180" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">React 19 + OpenUI</text>
+        <text x="128" y="196" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">3-pane + PDF viewer</text>
+
+        <!-- Node 2: Voice -->
+        <rect x="40" y="292" width="176" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="40" y="292" width="176" height="72" rx="6" fill="#ffffff" stroke="#5a6580" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="48" y="300" width="40" height="12" rx="2" fill="transparent" stroke="rgba(90,101,128,0.40)" stroke-width="0.8"/>
+        <text x="68" y="309" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">AUDIO</text>
+        <text x="128" y="332" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Whisper + Edge TTS</text>
+        <text x="128" y="348" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">PyAV int8 | EN/HI/BN</text>
+
+        <!-- Node 3: FastAPI Core (FOCAL CORAL #1) -->
+        <rect x="304" y="216" width="160" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="304" y="216" width="160" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.4"/>
+        <rect x="312" y="224" width="36" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.45)" stroke-width="0.8"/>
+        <text x="330" y="233" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+        <text x="384" y="256" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">FastAPI Core</text>
+        <text x="384" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">/ws/chat · OTel IDs</text>
+
+        <!-- Node 4: Query Rewriter -->
+        <rect x="528" y="92" width="160" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="528" y="92" width="160" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="536" y="100" width="32" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="552" y="109" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CTX</text>
+        <text x="608" y="132" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Query Rewriter</text>
+        <text x="608" y="148" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">4-turn user context</text>
+
+        <!-- Node 5: DynamicBatcher -->
+        <rect x="528" y="216" width="160" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="528" y="216" width="160" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="536" y="224" width="36" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="554" y="233" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">ONNX</text>
+        <text x="608" y="256" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">DynamicBatcher</text>
+        <text x="608" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">e5 (16) · jina (64)</text>
+
+        <!-- Node 6: 2-Stage Gate -->
+        <rect x="528" y="340" width="160" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="528" y="340" width="160" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="536" y="348" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="556" y="357" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">GUARD</text>
+        <text x="608" y="380" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">2-Stage Gate</text>
+        <text x="608" y="396" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">0.45 · cite verifier</text>
+
+        <!-- Node 7: Redis 7 -->
+        <rect x="784" y="92" width="188" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="92" width="188" height="72" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="792" y="100" width="40" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="812" y="109" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CACHE</text>
+        <text x="878" y="132" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Redis 7 Cache</text>
+        <text x="878" y="148" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">vN exact+sem (0.98)</text>
+
+        <!-- Node 8: PostgreSQL 17 (FOCAL CORAL #2) -->
+        <rect x="784" y="216" width="188" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="216" width="188" height="72" rx="6" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.4"/>
+        <rect x="792" y="224" width="40" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.45)" stroke-width="0.8"/>
+        <text x="812" y="233" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
+        <text x="878" y="256" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">PostgreSQL 17</text>
+        <text x="878" y="272" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">halfvec · simple · trgm</text>
+
+        <!-- Node 9: LLMGateway -->
+        <rect x="784" y="340" width="188" height="72" rx="6" fill="#f5f5f5"/>
+        <rect x="784" y="340" width="188" height="72" rx="6" fill="#ffffff" stroke="#2e5aa8" stroke-width="1"/>
+        <rect x="792" y="348" width="40" height="12" rx="2" fill="transparent" stroke="rgba(46,90,168,0.45)" stroke-width="0.8"/>
+        <text x="812" y="357" fill="#2e5aa8" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CLOUD</text>
+        <text x="878" y="380" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">LLMGateway</text>
+        <text x="878" y="396" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">Bedrock Nova 2 · Gemini</text>
+
+        <!-- Horizontal Legend Strip -->
+        <line x1="40" y1="480" x2="1000" y2="480" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+        <rect x="40" y="496" width="12" height="12" rx="2" fill="rgba(191,69,32,0.08)" stroke="#bf4520" stroke-width="1.2"/>
+        <text x="60" y="506" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">Focal orchestration &amp; PG17 store</text>
+        <rect x="284" y="496" width="12" height="12" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="304" y="506" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">Internal service</text>
+        <rect x="432" y="496" width="12" height="12" rx="2" fill="#ffffff" stroke="#5a6580" stroke-width="1" stroke-dasharray="3,2"/>
+        <text x="452" y="506" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">Lazy STT / async TTS</text>
+        <line x1="620" y1="502" x2="648" y2="502" stroke="#2e5aa8" stroke-width="1.2"/>
+        <text x="656" y="506" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">External HTTP/WS edge</text>
+      </svg>
+    </div>
+
+    <div class="cards">
+      <div class="card">
+        <p class="eyebrow">01 · Micro-Batching &amp; Retrieval</p>
+        <div class="card-header"><span class="card-dot coral"></span><h3>Parallel Hybrid + Needle RRF</h3></div>
+        <p>Coalesces concurrent CPU ONNX embeddings (batch&le;16) and reranking (batch&le;64, wait&le;15ms) while boosting code identifiers (SC-7(4), FND05-BP04) via PG17 GIN indexes.</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">02 · Versioned Guarded Cache</p>
+        <div class="card-header"><span class="card-dot ink"></span><h3>Tier-1 + Identifier-Guarded Tier-2</h3></div>
+        <p>Namespaces every key by atomic corpus_version and language, rejecting Tier-2 semantic matches whenever control IDs, numbers, or comparative intent diverge.</p>
+      </div>
+      <div class="card">
+        <p class="eyebrow">03 · Two-Stage Grounding</p>
+        <div class="card-header"><span class="card-dot muted"></span><h3>Pre-LLM Abstain + OpenUI Stream</h3></div>
+        <p>Short-circuits low-confidence queries at $0.00 before cloud inference, and verifies inline citations before emitting OpenUI components and voice clauses.</p>
+      </div>
+    </div>
+  </div>
+</body>
+</html>

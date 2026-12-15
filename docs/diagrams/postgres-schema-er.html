@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pramana · Physical Database Schema</title>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    :root {
+      --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background: var(--color-paper);
+      color: var(--color-ink);
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 3rem 2rem;
+    }
+
+    .frame { max-width: 1120px; width: 100%; }
+    .diagram-container { width: 100%; overflow-x: auto; }
+
+    .eyebrow {
+      font-family: var(--font-mono);
+      font-size: 0.66rem;
+      font-weight: 500;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: var(--color-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    h1 {
+      font-family: var(--font-serif);
+      font-size: clamp(1.5rem, 2.4vw + 0.75rem, 2rem);
+      font-weight: 400;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--color-ink);
+      margin-bottom: 1.5rem;
+    }
+
+    svg { width: 100%; min-width: 1040px; display: block; }
+    @media print {
+      .diagram-container { overflow-x: visible; }
+      svg { min-width: 0; }
+    }
+  </style>
+</head>
+<body>
+  <div class="frame">
+    <p class="eyebrow">Database Schema · Diagram Design · Physical DDL</p>
+    <h1>PostgreSQL 17 tables, indexes &amp; cascading foreign keys</h1>
+
+    <div class="diagram-container">
+      <svg viewBox="0 0 1080 620" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="postgres-schema-er-title postgres-schema-er-desc">
+        <title id="postgres-schema-er-title">PostgreSQL 17 physical schema</title>
+        <desc id="postgres-schema-er-desc">Physical database schema diagram showing five PostgreSQL 17 tables with column-level foreign keys, HNSW and GIN indexes, and ON DELETE CASCADE semantics.</desc>
+        <defs>
+          <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/>
+          </marker>
+          <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
+            <polygon points="0 0, 8 3, 0 6" fill="#bf4520"/>
+          </marker>
+        </defs>
+
+        <!-- Clean crisp paper ground (no dots — physical DDL table clarity) -->
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Logical subsystem containment for History tables -->
+        <rect x="28" y="336" width="760" height="216" rx="8" fill="rgba(45,49,66,0.02)" stroke="rgba(45,49,66,0.20)" stroke-width="0.8" stroke-dasharray="4,4"/>
+        <text x="44" y="352" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">CHAT HISTORY SUBSYSTEM</text>
+
+        <!-- Column-to-column FK connectors (drawn first behind tables) -->
+        <!-- FK 1 (FOCAL): chunks.document_id (y=116) -> documents.id (y=92) ON DELETE CASCADE -->
+        <path d="M 424,116 H 380 Q 372,116 372,108 V 100 Q 372,92 364,92 H 316"
+              fill="none" stroke="#bf4520" stroke-width="1.3" marker-end="url(#arrow-accent)"/>
+
+        <!-- FK 2: chat_messages.session_id (y=432) -> chat_sessions.id (y=408) ON DELETE CASCADE -->
+        <path d="M 424,432 H 380 Q 372,432 372,424 V 416 Q 372,408 364,408 H 316"
+              fill="none" stroke="#4f5d75" stroke-width="1.1" marker-end="url(#arrow)"/>
+
+        <!-- FK Labels (6-10px off connector) -->
+        <rect x="320" y="72" width="100" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="370" y="81" fill="#bf4520" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ON DELETE CASCADE</text>
+
+        <rect x="320" y="440" width="100" height="12" rx="2" fill="#f5f5f5"/>
+        <text x="370" y="449" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">ON DELETE CASCADE</text>
+
+        <!-- Table 1: public.documents -->
+        <rect x="44" y="52" width="272" height="200" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="44" y="52" width="272" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="44" y="72" width="272" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="44" y1="80" x2="316" y2="80" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="56" y="70" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif">public.documents</text>
+        <rect x="264" y="60" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="284" y="69" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+
+        <!-- Row height 24px: 80..104, 104..128, 128..152, 152..176, 176..200, 200..224, 224..248 -->
+        <rect x="44" y="80" width="272" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="56" y="96" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">id</text>
+        <rect x="192" y="86" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="202" y="95" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">PK</text>
+        <text x="304" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">uuid</text>
+
+        <text x="56" y="120" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">filename</text>
+        <text x="304" y="120" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">text</text>
+
+        <rect x="44" y="128" width="272" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="56" y="144" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">file_hash</text>
+        <rect x="192" y="134" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="202" y="143" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">UQ</text>
+        <text x="304" y="144" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">sha256</text>
+
+        <text x="56" y="168" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">file_type</text>
+        <text x="304" y="168" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">pdf | txt</text>
+
+        <rect x="44" y="176" width="272" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="56" y="192" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">page_count</text>
+        <text x="304" y="192" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">int</text>
+
+        <text x="56" y="216" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">language</text>
+        <text x="304" y="216" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">en | hi | bn</text>
+
+        <rect x="44" y="224" width="272" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="56" y="240" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">created_at</text>
+        <text x="304" y="240" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">timestamptz</text>
+
+        <!-- Table 2: public.chunks (FOCAL CASCADE TARGET — coral header band only) -->
+        <rect x="424" y="52" width="332" height="260" rx="6" fill="#ffffff" stroke="#bf4520" stroke-width="1.2"/>
+        <rect x="424" y="52" width="332" height="28" rx="6" fill="rgba(191,69,32,0.08)" stroke="none"/>
+        <rect x="424" y="72" width="332" height="8" fill="rgba(191,69,32,0.08)"/>
+        <line x1="424" y1="80" x2="756" y2="80" stroke="rgba(191,69,32,0.35)" stroke-width="1"/>
+        <text x="436" y="70" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif">public.chunks</text>
+        <rect x="704" y="60" width="40" height="12" rx="2" fill="none" stroke="rgba(191,69,32,0.45)" stroke-width="0.8"/>
+        <text x="724" y="69" fill="#bf4520" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+
+        <rect x="424" y="80" width="332" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="436" y="96" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">id</text>
+        <rect x="596" y="86" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="606" y="95" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">PK</text>
+        <text x="744" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">uuid</text>
+
+        <text x="436" y="120" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">document_id</text>
+        <rect x="596" y="110" width="20" height="12" rx="2" fill="none" stroke="rgba(191,69,32,0.45)" stroke-width="0.8"/>
+        <text x="606" y="119" fill="#bf4520" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">FK</text>
+        <text x="744" y="120" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">uuid</text>
+
+        <rect x="424" y="128" width="332" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="436" y="144" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">page_number</text>
+        <text x="744" y="144" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">int</text>
+
+        <text x="436" y="168" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">chunk_index</text>
+        <text x="744" y="168" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">int</text>
+
+        <rect x="424" y="176" width="332" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="436" y="192" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">embedding</text>
+        <text x="744" y="192" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">halfvec(384)</text>
+
+        <text x="436" y="216" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">tsv</text>
+        <text x="744" y="216" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">tsvector ('simple')</text>
+
+        <text x="436" y="240" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">+ 4 columns (doc_name, section, content, tokens)</text>
+
+        <!-- INDEXES compartment inside public.chunks -->
+        <line x1="424" y1="252" x2="756" y2="252" stroke="rgba(45,49,66,0.16)" stroke-width="1"/>
+        <text x="436" y="268" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.14em">INDEXES</text>
+        <text x="436" y="284" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">idx_chunks_embedding_hnsw (halfvec_cosine_ops)</text>
+        <text x="436" y="300" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">idx_chunks_tsv_gin · idx_chunks_content_trgm</text>
+
+        <!-- Table 3: public.corpus_state -->
+        <rect x="820" y="52" width="224" height="108" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="820" y="52" width="224" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="820" y="72" width="224" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="820" y1="80" x2="1044" y2="80" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="832" y="70" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif">public.corpus_state</text>
+
+        <rect x="820" y="80" width="224" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="832" y="96" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">id</text>
+        <rect x="944" y="86" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="954" y="95" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">PK</text>
+        <text x="1032" y="96" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">int (=1)</text>
+
+        <text x="832" y="120" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">corpus_version</text>
+        <text x="1032" y="120" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">bigint</text>
+
+        <rect x="820" y="128" width="224" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="832" y="144" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">updated_at</text>
+        <text x="1032" y="144" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">timestamptz</text>
+
+        <!-- Table 4: public.chat_sessions -->
+        <rect x="44" y="368" width="272" height="128" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="44" y="368" width="272" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="44" y="388" width="272" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="44" y1="396" x2="316" y2="396" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="56" y="386" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif">chat_sessions</text>
+        <rect x="264" y="376" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="284" y="385" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+
+        <rect x="44" y="396" width="272" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="56" y="412" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">id</text>
+        <rect x="192" y="402" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="202" y="411" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">PK</text>
+        <text x="304" y="412" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">uuid</text>
+
+        <text x="56" y="436" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">title</text>
+        <text x="304" y="436" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">text</text>
+
+        <rect x="44" y="444" width="272" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="56" y="460" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">created_at</text>
+        <text x="304" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">timestamptz</text>
+
+        <text x="56" y="484" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">updated_at</text>
+        <text x="304" y="484" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">timestamptz</text>
+
+        <!-- Table 5: public.chat_messages -->
+        <rect x="424" y="368" width="332" height="172" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="424" y="368" width="332" height="28" rx="6" fill="rgba(45,49,66,0.04)" stroke="none"/>
+        <rect x="424" y="388" width="332" height="8" fill="rgba(45,49,66,0.04)"/>
+        <line x1="424" y1="396" x2="756" y2="396" stroke="rgba(45,49,66,0.22)" stroke-width="1"/>
+        <text x="436" y="386" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif">chat_messages</text>
+        <rect x="704" y="376" width="40" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
+        <text x="724" y="385" fill="#2d3142" opacity="0.8" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TABLE</text>
+
+        <rect x="424" y="396" width="332" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="436" y="412" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">id</text>
+        <rect x="596" y="402" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="606" y="411" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">PK</text>
+        <text x="744" y="412" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">uuid</text>
+
+        <text x="436" y="436" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">session_id</text>
+        <rect x="596" y="426" width="20" height="12" rx="2" fill="none" stroke="rgba(45,49,66,0.35)" stroke-width="0.8"/>
+        <text x="606" y="435" fill="#2d3142" opacity="0.75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle">FK</text>
+        <text x="744" y="436" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">uuid</text>
+
+        <rect x="424" y="444" width="332" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="436" y="460" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">role</text>
+        <text x="744" y="460" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">user | assistant</text>
+
+        <text x="436" y="484" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">content · openui_raw</text>
+        <text x="744" y="484" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">text</text>
+
+        <rect x="424" y="492" width="332" height="24" fill="rgba(45,49,66,0.02)"/>
+        <text x="436" y="508" fill="#2d3142" font-size="12" font-family="'Geist', sans-serif">citations_json · telemetry_json</text>
+        <text x="744" y="508" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="end">jsonb</text>
+
+        <text x="436" y="530" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">+ created_at (timestamptz) · idx_chat_messages_session</text>
+
+        <!-- Bottom Legend Strip -->
+        <line x1="44" y1="572" x2="1044" y2="572" stroke="rgba(45,49,66,0.14)" stroke-width="0.8"/>
+        <line x1="44" y1="592" x2="72" y2="592" stroke="#bf4520" stroke-width="1.3"/>
+        <text x="80" y="596" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">Cascading FK (document deletion removes chunk vectors)</text>
+        <text x="516" y="596" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace">Standalone telemetry table: public.query_logs (omitted for subsystem clarity)</text>
+      </svg>
+    </div>
+  </div>
+</body>
+</html>

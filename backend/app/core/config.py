@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     max_wait_ms: int = Field(default=15, alias="MAX_WAIT_MS")
     abstention_threshold: float = Field(default=0.45, alias="ABSTENTION_THRESHOLD")
     semantic_cache_threshold: float = Field(
-        default=0.96, alias="SEMANTIC_CACHE_THRESHOLD"
+        default=0.98, alias="SEMANTIC_CACHE_THRESHOLD"
     )
     max_output_tokens: int = Field(default=4096, alias="MAX_OUTPUT_TOKENS")
     request_token_budget: int = Field(default=32000, alias="REQUEST_TOKEN_BUDGET")
