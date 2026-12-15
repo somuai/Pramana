@@ -13,6 +13,7 @@ import structlog
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from app.core.logging import request_id_ctx
+from app.generation.greeting import analyze_greeting
 from app.generation.pipeline import run_rag_pipeline
 from app.voice.lang import detect_query_language
 from app.voice.stt import STTService
@@ -183,7 +184,12 @@ async def chat_websocket(websocket: WebSocket) -> None:
                     )
                     return
 
-            effective_lang = detect_query_language(query_text, lang_override)
+            is_greeting, greeting_lang = analyze_greeting(query_text, lang_override)
+            effective_lang = (
+                greeting_lang
+                if is_greeting
+                else detect_query_language(query_text, lang_override)
+            )
 
             if voice_enabled and not cancel_event.is_set():
                 tts_queue = asyncio.Queue()

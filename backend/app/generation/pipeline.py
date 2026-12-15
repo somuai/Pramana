@@ -22,7 +22,10 @@ from app.core.sessions import (
     persist_turn_pair,
 )
 from app.generation.abstention import build_abstention_openui, should_abstain_pre_llm
-from app.generation.greeting import build_greeting_openui, is_pure_greeting
+from app.generation.greeting import (
+    analyze_greeting,
+    build_greeting_openui,
+)
 from app.generation.llm_gateway import (
     BaseLLMProvider,
     compute_cost_usd,
@@ -196,10 +199,11 @@ async def run_rag_pipeline(
         # ------------------------------------------------------------------
         # Pure Greeting / Identity Short-Circuit ($0.00; zero effect on factual probes)
         # ------------------------------------------------------------------
-        if is_pure_greeting(nfc_query):
+        is_greeting, greeting_lang = analyze_greeting(nfc_query, lang_override)
+        if is_greeting:
             if on_citations is not None:
                 await on_citations([])
-            openui_greet, greet_tts = build_greeting_openui(target_lang)
+            openui_greet, greet_tts = build_greeting_openui(greeting_lang)
             ttft_ms = (time.perf_counter() - t_start) * 1000.0
             if on_ui_delta is not None:
                 await on_ui_delta(openui_greet)
@@ -210,7 +214,7 @@ async def run_rag_pipeline(
             tel = PipelineTelemetry(
                 request_id=req_id,
                 pipeline_mode=mode,
-                detected_lang=target_lang,
+                detected_lang=greeting_lang,
                 corpus_version=corpus_version,
                 abstained=False,
                 cache_tier=None,
