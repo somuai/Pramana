@@ -252,3 +252,116 @@ async def test_tier2_identifier_and_comparative_intent_guard() -> None:
     finally:
         await redis_client.aclose()
         await pool.close()
+
+
+def test_contextualizer_prevents_subtitle_bleed_and_hybrid_downranks_stubs() -> None:
+    """Verify follow-up rewrite strips prior control subtitle and stubs downrank cleanly."""
+    from app.core.sessions import HistoryTurn
+    from app.retrieval.contextualizer import _deterministic_rewrite
+    from app.retrieval.hybrid import (
+        RetrievedChunk,
+        compute_stub_quality_multiplier,
+        select_balanced_top_k,
+    )
+
+    history = [
+        HistoryTurn(
+            role="user",
+            content="What does NIST control SC-7(4) External Telecommunications Services require?",
+        ),
+        HistoryTurn(role="assistant", content="SC-7(4) requires managed interfaces."),
+    ]
+    rewritten = _deterministic_rewrite("What about SC-7(5), and compare both?", history)
+    assert "SC-7(5)" in rewritten
+    assert "SC-7(4)" in rewritten
+    assert "External Telecommunications Services" not in rewritten
+
+    errata_chunk = RetrievedChunk(
+        chunk_id="c-err",
+        document_id="doc-nist",
+        doc_name="NIST.SP.800-53r5.pdf",
+        page_number=24,
+        section_title="PAGE",
+        chunk_index=71,
+        content="12-10-2020 Substantive Control SC-7 Discussion: SC-7(4) and SC-7(5) errata entry " + ("x " * 120),
+        contextual_content="",
+        dense_rank=5,
+        lexical_rank=1,
+        rrf_score=0.04,
+        rerank_score=0.90,
+    )
+    withdrawn_stub = RetrievedChunk(
+        chunk_id="c-wd",
+        document_id="doc-nist",
+        doc_name="NIST.SP.800-53r5.pdf",
+        page_number=115,
+        section_title="(5) SYSTEM CONNECTIONS",
+        chunk_index=493,
+        content="CHAPTER THREE PAGE 88 https://doi.org/10.6028/NIST.SP.800-53r5 [Withdrawn: Moved to SC-7(5).]",
+        contextual_content="",
+        dense_rank=4,
+        lexical_rank=2,
+        rrf_score=0.039,
+        rerank_score=0.88,
+    )
+    sparse_index = RetrievedChunk(
+        chunk_id="c-idx",
+        document_id="doc-nist",
+        doc_name="NIST.SP.800-53r5.pdf",
+        page_number=485,
+        section_title="ACCESS POINTS",
+        chunk_index=3082,
+        content="S SC-7(4)",
+        contextual_content="",
+        dense_rank=None,
+        lexical_rank=3,
+        rrf_score=0.03,
+        rerank_score=0.85,
+    )
+    real_sc7_4 = RetrievedChunk(
+        chunk_id="c-real-4",
+        document_id="doc-nist",
+        doc_name="NIST.SP.800-53r5.pdf",
+        page_number=325,
+        section_title="(4) BOUNDARY PROTECTION | EXTERNAL TELECOMMUNICATIONS SERVICES",
+        chunk_index=1399,
+        content="(a) Implement a managed interface for each external telecommunication service; " + ("policy detail " * 25),
+        contextual_content="",
+        dense_rank=10,
+        lexical_rank=4,
+        rrf_score=0.029,
+        rerank_score=0.80,
+    )
+    real_sc7_5 = RetrievedChunk(
+        chunk_id="c-real-5",
+        document_id="doc-nist",
+        doc_name="NIST.SP.800-53r5.pdf",
+        page_number=325,
+        section_title="BOUNDARY PROTECTION",
+        chunk_index=1401,
+        content="(h) Filter control plane traffic. (5) BOUNDARY PROTECTION | DENY BY DEFAULT — ALLOW BY EXCEPTION " + ("network traffic " * 20),
+        contextual_content="",
+        dense_rank=12,
+        lexical_rank=5,
+        rrf_score=0.028,
+        rerank_score=0.72,
+    )
+
+    assert compute_stub_quality_multiplier(errata_chunk.content) < 0.7
+    assert compute_stub_quality_multiplier(withdrawn_stub.content) < 0.7
+    assert compute_stub_quality_multiplier(sparse_index.content) <= 0.5
+    assert compute_stub_quality_multiplier(real_sc7_4.content) == 1.0
+    assert compute_stub_quality_multiplier(real_sc7_5.content) == 1.0
+
+    for c in (errata_chunk, withdrawn_stub, sparse_index, real_sc7_4, real_sc7_5):
+        c.rerank_score *= compute_stub_quality_multiplier(c.content, c.section_title)
+
+    ordered = sorted([errata_chunk, withdrawn_stub, sparse_index, real_sc7_4, real_sc7_5], key=lambda c: -c.rerank_score)
+    top5 = select_balanced_top_k(
+        ordered,
+        ["SC-7(5)", "SC-7(4)"],
+        {"sc-7(5)": {"%(5) BOUNDARY PROTECTION%"}, "sc-7(4)": {"%(4) BOUNDARY PROTECTION%"}},
+        k=5,
+    )
+    assert top5[0].chunk_id == "c-real-4"
+    assert top5[1].chunk_id == "c-real-5"

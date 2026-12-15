@@ -346,14 +346,19 @@ export function ComparisonTableComponent({
               >
                 {(Array.isArray(row) ? row : []).map((cell, cIdx) => {
                   const rawCell = String(cell);
+                  const trimmedCell = rawCell.trim();
                   const cleanDocTitle =
-                    cIdx === 0 && /\.(pdf|txt)$/i.test(rawCell.trim())
+                    cIdx === 0 && /\.(pdf|txt)$/i.test(trimmedCell)
                       ? formatDocTitle(rawCell)
                       : rawCell;
+                  const keepNoWrap = cIdx === 0 && trimmedCell.length <= 24;
                   return (
                     <td
                       key={`cell-${rIdx}-${cIdx}`}
-                      className="px-4 py-2.5 align-top text-[#18181B]"
+                      className={cn(
+                        "px-4 py-2.5 align-top text-[#18181B]",
+                        keepNoWrap && "whitespace-nowrap font-medium",
+                      )}
                     >
                       {renderInlineTextWithCitations(cleanDocTitle, slotMap)}
                     </td>

@@ -531,29 +531,68 @@ async def run_rag_pipeline(
             await on_stage("generation", f"Streaming OpenUI via {model_short}")
 
         first_token_ms: float | None = None
-
-        async def _forward_delta(delta_txt: str) -> None:
-            nonlocal first_token_ms
-            if first_token_ms is None:
-                first_token_ms = (time.perf_counter() - t_start) * 1000.0
-            if on_ui_delta is not None:
-                await on_ui_delta(delta_txt)
-
         user_prompt = build_user_prompt(retrieval_query, target_lang, retrieval_res.chunks)
-        processor = OpenUIStreamProcessor(
-            chunks=retrieval_res.chunks,
-            target_lang=target_lang,
-            on_ui_delta=_forward_delta,
-            tts_queue=tts_queue,
+        providers_map = dict(llm_providers or {})
+        providers_map.setdefault(llm_provider.provider_name, llm_provider)
+        fallback_order = (
+            [active_llm]
+            + [
+                providers_map[name]
+                for name in ("bedrock", "gemini")
+                if name in providers_map and providers_map[name].provider_name != active_llm.provider_name
+            ]
+            if (model_preference is None or model_preference == "auto")
+            else [active_llm]
         )
 
-        llm_stream = active_llm.stream_openui(
-            system_prefix=OPENUI_SYSTEM_PROMPT_PREFIX,
-            user_prompt=user_prompt,
-            max_output_tokens=settings.max_output_tokens,
-            token_budget=settings.request_token_budget,
-        )
-        stream_res = await processor.consume(llm_stream)
+        stream_res = None
+        for idx_cand, cand_llm in enumerate(fallback_order):
+            first_token_ms = None
+            emitted_any = False
+
+            async def _forward_delta(delta_txt: str) -> None:
+                nonlocal first_token_ms, emitted_any
+                if first_token_ms is None:
+                    first_token_ms = (time.perf_counter() - t_start) * 1000.0
+                if on_ui_delta is not None:
+                    emitted_any = True
+                    await on_ui_delta(delta_txt)
+
+            processor = OpenUIStreamProcessor(
+                chunks=retrieval_res.chunks,
+                target_lang=target_lang,
+                on_ui_delta=_forward_delta,
+                tts_queue=tts_queue,
+            )
+            try:
+                llm_stream = cand_llm.stream_openui(
+                    system_prefix=OPENUI_SYSTEM_PROMPT_PREFIX,
+                    user_prompt=user_prompt,
+                    max_output_tokens=settings.max_output_tokens,
+                    token_budget=settings.request_token_budget,
+                )
+                stream_res = await processor.consume(llm_stream)
+                if idx_cand > 0:
+                    active_llm = cand_llm
+                    routing_reason = f"{routing_reason}_failover_{cand_llm.provider_name}"
+                break
+            except Exception as exc:
+                if emitted_any or idx_cand + 1 >= len(fallback_order):
+                    raise
+                logger.warning(
+                    "auto_llm_provider_failover",
+                    failed_provider=cand_llm.provider_name,
+                    next_provider=fallback_order[idx_cand + 1].provider_name,
+                    error=str(exc),
+                )
+                if on_stage is not None:
+                    next_short = (
+                        "Amazon Nova 2 Lite"
+                        if fallback_order[idx_cand + 1].provider_name == "bedrock"
+                        else "Gemini 3.5 Flash-Lite"
+                    )
+                    await on_stage("generation", f"Failing over stream to {next_short}")
+        assert stream_res is not None
 
         total_ms = (time.perf_counter() - t_start) * 1000.0
         ttft_ms = first_token_ms if first_token_ms is not None else total_ms

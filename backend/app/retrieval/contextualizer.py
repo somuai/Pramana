@@ -22,6 +22,15 @@ _FOLLOWUP_PATTERNS = re.compile(
     re.IGNORECASE | re.UNICODE,
 )
 
+_CODE_TOKEN_RE = re.compile(
+    r"\b[A-Za-z]{1,10}\d*[-\u2010\u2013][A-Za-z0-9]{1,10}(?:\(\d+\))?(?:-[A-Za-z0-9]+)*(?![A-Za-z0-9_])"
+    r"|\b[A-Za-z]{2,8}-\d+(?:\(\d+\))?(?![A-Za-z0-9_])"
+)
+_CMP_INTENT_RE = re.compile(
+    r"(\b(?:compare|comparison|versus|vs\.?|difference|both|contrast)\b|तुलना|दोनों|পার্থক্য|উভয়)",
+    re.IGNORECASE | re.UNICODE,
+)
+
 # Extract anchor terms (e.g. policy codes, capitalized subjects, or core nouns) from prior USER prompts only
 _ANCHOR_NOISE = {
     "what", "where", "when", "which", "whom", "whose", "why", "how",
@@ -34,6 +43,10 @@ _REWRITE_SYSTEM_PREFIX = (
     "You are a search query condenser for an enterprise RAG retriever. "
     "Rewrite the user's latest follow-up question into ONE standalone, self-contained search question "
     "using ONLY entities and topics from prior USER questions in the conversation. "
+    "CRITICAL: If the latest follow-up introduces a NEW control, policy, or tier identifier "
+    "(for example SC-7(5) or Tier-1) that differs from the prior turn's identifier (for example SC-7(4) or Tier-0), "
+    "carry forward ONLY the neutral framework/document family (such as 'NIST control' or 'service tier') "
+    "and NEVER copy the prior identifier's specific subtitle or topic words onto the new identifier. "
     "Do NOT answer the question. Output ONLY the rewritten question on a single line."
 )
 
@@ -52,14 +65,47 @@ def needs_contextual_rewrite(query: str, history_turns: list[HistoryTurn]) -> bo
     return len(words) <= 4 and "?" in clean
 
 
+def _extract_framework_prefix(prior_question: str) -> str:
+    """Extract generic framework noun phrase (e.g. 'NIST control', 'AWS security') without control subtitles."""
+    cleaned = _CODE_TOKEN_RE.sub(" ", prior_question)
+    tokens = re.findall(r"[A-Za-z\u0900-\u097F\u0980-\u09FF]+", cleaned)
+    stop = _ANCHOR_NOISE | {"require", "requires", "required", "say", "says", "define", "defines", "mean", "means"}
+    kept: list[str] = []
+    for tok in tokens:
+        if tok.lower() in stop:
+            continue
+        kept.append(tok)
+        if tok.lower() in {"control", "policy", "standard", "tier", "section", "guideline", "rule", "requirement"}:
+            break
+        if len(kept) >= 2:
+            break
+    return " ".join(kept) if kept else "control"
+
+
 def _deterministic_rewrite(raw_query: str, history_turns: list[HistoryTurn]) -> str:
-    """Combine prior user-question topic with the follow-up cleanly without touching assistant facts."""
+    """Combine prior user-question topic with the follow-up cleanly without leaking prior subtitles."""
     user_prompts = [t.content.strip() for t in history_turns if t.role == "user" and t.content.strip()]
     if not user_prompts:
         return raw_query
 
     latest_user_topic = user_prompts[-1].rstrip("?.।! ")
     followup = raw_query.strip()
+
+    prior_codes = list(dict.fromkeys(_CODE_TOKEN_RE.findall(latest_user_topic)))
+    new_codes = list(dict.fromkeys(_CODE_TOKEN_RE.findall(followup)))
+    prior_lower = {c.lower() for c in prior_codes}
+    distinct_new = [c for c in new_codes if c.lower() not in prior_lower]
+
+    if prior_codes and distinct_new:
+        framework = _extract_framework_prefix(latest_user_topic)
+        new_str = " and ".join(distinct_new)
+        if _CMP_INTENT_RE.search(followup):
+            prior_str = " and ".join(prior_codes)
+            return (
+                f"What does {framework} {new_str} require, "
+                f"and how does it compare to {framework} {prior_str}?"
+            )
+        return f"What does {framework} {new_str} require?"
 
     # Keep anchor context compact so embeddings & lexical FTS stay crisp
     if len(latest_user_topic) > 120:

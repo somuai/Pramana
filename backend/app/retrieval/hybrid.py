@@ -27,6 +27,43 @@ _CODE_NEEDLE_RE = re.compile(
     r"|\b[A-Za-z]{2,8}-\d+(?:\(\d+\))?(?![A-Za-z0-9_])"
 )
 _QUOTED_NEEDLE_RE = re.compile(r'"([^"]{2,64})"')
+_ENHANCEMENT_CODE_RE = re.compile(r"^([A-Za-z]{2,8}-\d+)\((\d+)\)$")
+_ERRATA_DATE_RE = re.compile(
+    r"\b\d{2}-\d{2}-\d{4}\s+(?:Substantive|Editorial)\b", re.IGNORECASE
+)
+_WITHDRAWN_MOVED_RE = re.compile(
+    r"\[Withdrawn:\s*(?:Moved to|Incorporated into)\s+[A-Za-z0-9()\-]+", re.IGNORECASE
+)
+_MAPPING_STUB_RE = re.compile(r"\bW:\s*(?:Moved to|Incorporated into)\b", re.IGNORECASE)
+
+
+def parse_enhancement_needles(needles: list[str]) -> list[tuple[str, str, str]]:
+    """Return list of (full_code, base_code, enh_num) for control enhancement codes like SC-7(5)."""
+    parsed: list[tuple[str, str, str]] = []
+    for needle in needles:
+        m = _ENHANCEMENT_CODE_RE.match(needle.strip())
+        if m:
+            parsed.append((needle.strip(), m.group(1).upper(), m.group(2)))
+    return parsed
+
+
+def compute_stub_quality_multiplier(content: str, section_title: str = "") -> float:
+    """Downrank withdrawn redirect stubs, errata change-logs, and sparse back-of-book index rows."""
+    stripped = (content or "").strip()
+    if len(stripped) < 140:
+        return 0.50
+
+    has_errata = len(_ERRATA_DATE_RE.findall(stripped)) >= 1
+    if has_errata:
+        return 0.60
+
+    if _WITHDRAWN_MOVED_RE.search(stripped) and len(stripped) < 600:
+        return 0.55
+
+    if len(_MAPPING_STUB_RE.findall(stripped)) >= 2:
+        return 0.60
+
+    return 1.0
 
 
 def extract_needle_tokens(query: str) -> list[str]:
@@ -125,26 +162,71 @@ async def _lexical_search(
     document_ids: list[str] | None = None,
     limit: int = 25,
     needle_tokens: list[str] | None = None,
-) -> list[dict]:
-    """Execute multilingual 'simple' FTS + pg_trgm trigram search + needle ILIKE boosting."""
+) -> tuple[list[dict], dict[str, set[str]]]:
+    """Execute multilingual 'simple' FTS + pg_trgm trigram search + owning-family enhancement matching."""
     doc_uuids = [uuid.UUID(d) for d in document_ids] if document_ids else None
     clean_q = unicodedata.normalize("NFC", normalized_query).strip()
     if not clean_q:
-        return []
+        return [], {}
 
     needles = needle_tokens if needle_tokens is not None else extract_needle_tokens(clean_q)
     ilike_patterns = [f"%{n}%" for n in needles]
+    enhancements = parse_enhancement_needles(needles)
+    enh_bases = list({base for _, base, _ in enhancements})
+    enh_sub_patterns = list({f"%({sub}) %" for _, _, sub in enhancements})
+
+    family_map: dict[str, set[str]] = {}
 
     async with pool.acquire() as conn:
         async with conn.transaction():
             await conn.execute("SET LOCAL pg_trgm.word_similarity_threshold = 0.25;")
+
+            if enh_bases:
+                anchor_regex = (
+                    r"(?:incorporated\s+into\s+("
+                    + "|".join(re.escape(b) for b in enh_bases)
+                    + r")\M|^[SO]\s+("
+                    + "|".join(re.escape(b) for b in enh_bases)
+                    + r")\(\d+\)|^("
+                    + "|".join(re.escape(b) for b in enh_bases)
+                    + r")\s+[A-Z])"
+                )
+                fam_rows = await conn.fetch(
+                    """
+                    SELECT DISTINCT
+                        trim(regexp_replace(
+                            regexp_replace(coalesce(section_title, ''), '^\\(\\d+\\)\\s*', ''),
+                            '\\s*\\|.*$', ''
+                        )) AS family_title
+                    FROM chunks
+                    WHERE ($1::uuid[] IS NULL OR document_id = ANY($1))
+                      AND trim(content) ~* $2
+                      AND length(coalesce(section_title, '')) BETWEEN 4 AND 80
+                      AND coalesce(section_title, '') !~ '^(PAGE|WITHDRAWN|\\d)'
+                    """,
+                    doc_uuids,
+                    anchor_regex,
+                )
+                fam_titles = [
+                    r["family_title"].strip()
+                    for r in fam_rows
+                    if re.match(r"^[A-Za-z][A-Za-z \-]{3,}$", (r["family_title"] or "").strip())
+                ]
+                for full_code, _, sub in enhancements:
+                    pats = family_map.setdefault(full_code.lower(), set())
+                    for ft in fam_titles:
+                        pats.add(f"%({sub}) {ft}%")
+
+            family_sub_patterns = sorted({p for pats in family_map.values() for p in pats})
+
             rows = await conn.fetch(
                 """
                 WITH q AS (
                     SELECT plainto_tsquery('simple', $1) AS tsq_plain,
                            websearch_to_tsquery('simple', $1) AS tsq_web,
                            $1::text AS raw_q,
-                           $5::text[] AS needle_patterns
+                           $5::text[] AS needle_patterns,
+                           $6::text[] AS family_enh_patterns
                 )
                 SELECT c.id, c.document_id, c.doc_name, c.page_number,
                        c.section_title, c.chunk_index, c.content, c.contextual_content,
@@ -158,6 +240,11 @@ async def _lexical_search(
                                word_similarity(q.raw_q, coalesce(c.section_title, ''))
                            )
                            + CASE
+                               WHEN cardinality(q.family_enh_patterns) > 0 AND (
+                                   c.content ILIKE ANY(q.family_enh_patterns)
+                                   OR coalesce(c.section_title, '') ILIKE ANY(q.family_enh_patterns)
+                               )
+                               THEN 4.5
                                WHEN cardinality(q.needle_patterns) > 0 AND (
                                    c.content ILIKE ANY(q.needle_patterns)
                                    OR coalesce(c.section_title, '') ILIKE ANY(q.needle_patterns)
@@ -177,6 +264,10 @@ async def _lexical_search(
                         c.content ILIKE ANY(q.needle_patterns)
                         OR coalesce(c.section_title, '') ILIKE ANY(q.needle_patterns)
                     ))
+                    OR (cardinality(q.family_enh_patterns) > 0 AND (
+                        c.content ILIKE ANY(q.family_enh_patterns)
+                        OR coalesce(c.section_title, '') ILIKE ANY(q.family_enh_patterns)
+                    ))
                 )
                   AND ($2::text IS NULL OR EXISTS (
                       SELECT 1 FROM documents d WHERE d.id = c.document_id AND d.language = $2
@@ -190,8 +281,9 @@ async def _lexical_search(
                 doc_uuids,
                 limit,
                 ilike_patterns,
+                family_sub_patterns,
             )
-    return [dict(r) for r in rows]
+    return [dict(r) for r in rows], family_map
 
 
 def reciprocal_rank_fusion(
@@ -263,6 +355,129 @@ def reciprocal_rank_fusion(
     return chunks
 
 
+def _chunk_matches_needle(
+    chunk: RetrievedChunk,
+    needle: str,
+    family_map: dict[str, set[str]],
+) -> bool:
+    haystack = f"{chunk.section_title}\n{chunk.content}".lower()
+    low_n = needle.lower()
+    for pat in family_map.get(low_n, ()):
+        needle_core = pat.strip("%").lower()
+        if needle_core in haystack:
+            return True
+    return low_n in haystack
+
+
+def select_balanced_top_k(
+    scored_chunks: list[RetrievedChunk],
+    needles: list[str],
+    family_map: dict[str, set[str]],
+    k: int = 5,
+) -> list[RetrievedChunk]:
+    """Ensure multi-code comparisons retain the strongest substantive chunk for each requested code."""
+    if not scored_chunks or len(needles) < 2:
+        return scored_chunks[:k]
+
+    chosen: list[RetrievedChunk] = []
+    seen_ids: set[str] = set()
+
+    for needle in needles[:k]:
+        # Prefer substantive non-stub match first; fall back to any match for this code
+        match = next(
+            (
+                c
+                for c in scored_chunks
+                if c.chunk_id not in seen_ids
+                and _chunk_matches_needle(c, needle, family_map)
+                and compute_stub_quality_multiplier(c.content, c.section_title) >= 0.99
+            ),
+            None,
+        ) or next(
+            (
+                c
+                for c in scored_chunks
+                if c.chunk_id not in seen_ids and _chunk_matches_needle(c, needle, family_map)
+            ),
+            None,
+        )
+        if match is not None:
+            chosen.append(match)
+            seen_ids.add(match.chunk_id)
+
+    for chunk in scored_chunks:
+        if len(chosen) >= k:
+            break
+        if chunk.chunk_id not in seen_ids:
+            chosen.append(chunk)
+            seen_ids.add(chunk.chunk_id)
+
+    chosen.sort(key=lambda c: (-c.rerank_score, -c.rrf_score))
+    return chosen
+
+
+def _matched_needles_for_chunk(
+    chunk: RetrievedChunk,
+    needles: list[str],
+    family_map: dict[str, set[str]],
+) -> list[str]:
+    """Return requested control/policy codes matched by this chunk (direct or resolved family)."""
+    haystack = f"{chunk.section_title}\n{chunk.content}".lower()
+    matched: list[str] = []
+    for needle in needles:
+        low_n = needle.lower()
+        fam_hits = any(pat.strip("%").lower() in haystack for pat in family_map.get(low_n, ()))
+        if fam_hits or low_n in haystack:
+            matched.append(needle)
+    return matched
+
+
+async def _fetch_boundary_continuations(
+    pool: asyncpg.Pool,
+    chunks: list[RetrievedChunk],
+) -> dict[str, str]:
+    """Fetch brief next-chunk continuation when a chunk ends cleanly inside a split control block."""
+    split_candidates = [
+        c
+        for c in chunks
+        if compute_stub_quality_multiplier(c.content, c.section_title) >= 0.99
+        and _ENHANCEMENT_IN_TEXT_RE.search(c.content[-220:] if len(c.content) > 220 else c.content)
+    ]
+    if not split_candidates:
+        return {}
+    doc_ids = list({uuid.UUID(c.document_id) for c in split_candidates})
+    pages = list({c.page_number for c in split_candidates})
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            """
+            SELECT document_id, page_number, chunk_index, section_title, content
+            FROM chunks
+            WHERE document_id = ANY($1)
+              AND page_number = ANY($2)
+            """,
+            doc_ids,
+            pages,
+        )
+    lookup = {
+        (str(r["document_id"]), int(r["page_number"]), int(r["chunk_index"])): (
+            str(r["section_title"] or "").strip(),
+            str(r["content"]),
+        )
+        for r in rows
+    }
+    extras: dict[str, str] = {}
+    for c in split_candidates:
+        nxt = lookup.get((c.document_id, c.page_number, c.chunk_index + 1))
+        if nxt:
+            nxt_sec, nxt_txt = nxt
+            sec_line = f"{nxt_sec} " if nxt_sec else ""
+            extras[c.chunk_id] = f"{sec_line}{nxt_txt[:450]}"
+    return extras
+
+
+_ENHANCEMENT_IN_TEXT_RE = re.compile(r"\(\d+\)\s+[A-Z]{3,}")
+
+
 async def attach_sibling_context(
     pool: asyncpg.Pool,
     top_chunks: list[RetrievedChunk],
@@ -276,7 +491,7 @@ async def attach_sibling_context(
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
-            SELECT document_id, page_number, chunk_index, content
+            SELECT document_id, page_number, chunk_index, section_title, content
             FROM chunks
             WHERE document_id = ANY($1)
               AND page_number = ANY($2)
@@ -286,18 +501,25 @@ async def attach_sibling_context(
             pages,
         )
 
-    lookup: dict[tuple[str, int, int], str] = {
-        (str(r["document_id"]), int(r["page_number"]), int(r["chunk_index"])): str(r["content"])
+    lookup: dict[tuple[str, int, int], tuple[str, str]] = {
+        (str(r["document_id"]), int(r["page_number"]), int(r["chunk_index"])): (
+            str(r["section_title"] or "").strip(),
+            str(r["content"]),
+        )
         for r in rows
     }
     for chunk in top_chunks:
         neighbors: list[str] = []
-        prev_txt = lookup.get((chunk.document_id, chunk.page_number, chunk.chunk_index - 1))
-        next_txt = lookup.get((chunk.document_id, chunk.page_number, chunk.chunk_index + 1))
-        if prev_txt:
-            neighbors.append(f"[Previous excerpt on p. {chunk.page_number}]\n{prev_txt[:550]}")
-        if next_txt:
-            neighbors.append(f"[Following excerpt on p. {chunk.page_number}]\n{next_txt[:550]}")
+        prev_pair = lookup.get((chunk.document_id, chunk.page_number, chunk.chunk_index - 1))
+        next_pair = lookup.get((chunk.document_id, chunk.page_number, chunk.chunk_index + 1))
+        if prev_pair:
+            prev_sec, prev_txt = prev_pair
+            sec_tag = f" | {prev_sec}" if prev_sec else ""
+            neighbors.append(f"[Previous excerpt on p. {chunk.page_number}{sec_tag}]\n{prev_txt[:600]}")
+        if next_pair:
+            next_sec, next_txt = next_pair
+            sec_tag = f" | {next_sec}" if next_sec else ""
+            neighbors.append(f"[Following excerpt on p. {chunk.page_number}{sec_tag}]\n{next_txt[:650]}")
         if neighbors:
             chunk.sibling_context = "\n".join(neighbors)
 
@@ -328,33 +550,48 @@ async def hybrid_retrieve(
     else:
         query_vec, e_batch, e_wait = precomputed_embedding, embed_batch_size, embed_wait_ms
 
+    search_limit = 30 if needles else 25
     if pipeline_mode == "optimized":
-        dense_rows, lexical_rows = await asyncio.gather(
-            _dense_search(pool, query_vec, language=language_filter, document_ids=document_ids, limit=25),
+        dense_rows, (lexical_rows, family_map) = await asyncio.gather(
+            _dense_search(
+                pool,
+                query_vec,
+                language=language_filter,
+                document_ids=document_ids,
+                limit=search_limit,
+            ),
             _lexical_search(
                 pool,
                 nfc_query,
                 language=language_filter,
                 document_ids=document_ids,
-                limit=25,
+                limit=search_limit,
                 needle_tokens=needles,
             ),
         )
     else:
         dense_rows = await _dense_search(
-            pool, query_vec, language=language_filter, document_ids=document_ids, limit=25
+            pool,
+            query_vec,
+            language=language_filter,
+            document_ids=document_ids,
+            limit=search_limit,
         )
-        lexical_rows = await _lexical_search(
+        lexical_rows, family_map = await _lexical_search(
             pool,
             nfc_query,
             language=language_filter,
             document_ids=document_ids,
-            limit=25,
+            limit=search_limit,
             needle_tokens=needles,
         )
 
-    # Baseline reranks exhaustive top-20 unbatched; optimized prunes weak RRF tail before batched cross-encoder
-    rerank_cap = 10 if pipeline_mode == "optimized" else 20
+    # Keep fast 10-pair cap for standard queries in optimized mode; widen to 20 only for multi-code/enhancement lookups
+    needs_wide_cap = len(needles) >= 2 or bool(parse_enhancement_needles(needles))
+    if pipeline_mode == "optimized":
+        rerank_cap = 20 if needs_wide_cap else 10
+    else:
+        rerank_cap = 25 if needs_wide_cap else 20
     fused = reciprocal_rank_fusion(
         dense_rows,
         lexical_rows,
@@ -367,15 +604,33 @@ async def hybrid_retrieve(
 
     t_rerank_start = time.perf_counter()
     if fused:
+        continuations = await _fetch_boundary_continuations(pool, fused) if needles else {}
+        rerank_texts: list[str] = []
+        for c in fused:
+            text_for_ce = c.contextual_content
+            matched_codes = _matched_needles_for_chunk(c, needles, family_map) if needles else []
+            is_body = compute_stub_quality_multiplier(c.content, c.section_title) >= 0.99
+            cont = continuations.get(c.chunk_id)
+            if is_body and matched_codes and (family_map or cont):
+                code_header = f"[Catalog Control: {', '.join(matched_codes)}]\n"
+                tail_note = f"\n{cont}" if cont else ""
+                text_for_ce = f"{code_header}{text_for_ce}{tail_note}"
+            rerank_texts.append(text_for_ce)
+
         scores, r_batch, r_wait = await reranker.score_with_stats(
             nfc_query,
-            [c.contextual_content for c in fused],
+            rerank_texts,
             use_batcher=use_batcher,
         )
         for chunk, score in zip(fused, scores, strict=True):
-            chunk.rerank_score = float(score)
+            mult = (
+                compute_stub_quality_multiplier(chunk.content, chunk.section_title)
+                if needles
+                else 1.0
+            )
+            chunk.rerank_score = float(score) * mult
         fused.sort(key=lambda c: (-c.rerank_score, -c.rrf_score))
-        top5 = fused[:5]
+        top5 = select_balanced_top_k(fused, needles, family_map, k=5)
         if pipeline_mode == "optimized":
             await attach_sibling_context(pool, top5)
     else:
