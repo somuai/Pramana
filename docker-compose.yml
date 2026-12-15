@@ -1,0 +1,113 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    container_name: pramana-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pramana}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pramana_local_dev}
+      POSTGRES_DB: ${POSTGRES_DB:-pramana}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pramana} -d ${POSTGRES_DB:-pramana}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: pramana-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6380:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: pramana-backend
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://pramana:pramana_local_dev@postgres:5432/pramana}
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      LLM_PROVIDER: ${LLM_PROVIDER:-auto}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+      BEDROCK_MODEL_ID: ${BEDROCK_MODEL_ID:-us.amazon.nova-2-lite-v1:0}
+      BEDROCK_FAST_MODEL_ID: ${BEDROCK_FAST_MODEL_ID:-us.amazon.nova-micro-v1:0}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
+      GEMINI_JUDGE_MODEL: ${GEMINI_JUDGE_MODEL:-gemini-4-hydrogen}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-small}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-384}
+      RERANK_MODEL: ${RERANK_MODEL:-jinaai/jina-reranker-v2-base-multilingual}
+      FASTEMBED_CACHE_PATH: /app/.cache/fastembed
+      HF_HOME: /app/.cache/huggingface
+      PIPELINE_MODE: ${PIPELINE_MODE:-optimized}
+      EMBED_MAX_BATCH_SIZE: ${EMBED_MAX_BATCH_SIZE:-16}
+      RERANK_MAX_BATCH_SIZE: ${RERANK_MAX_BATCH_SIZE:-64}
+      MAX_WAIT_MS: ${MAX_WAIT_MS:-15}
+      ABSTENTION_THRESHOLD: ${ABSTENTION_THRESHOLD:-0.45}
+      SEMANTIC_CACHE_THRESHOLD: ${SEMANTIC_CACHE_THRESHOLD:-0.96}
+      PRELOAD_STT: ${PRELOAD_STT:-false}
+      AUTO_SEED_CORPUS: ${AUTO_SEED_CORPUS:-true}
+      SEED_CORPUS_DIR: /app/data/corpus
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-4}
+      ORT_DISABLE_TELEMETRY: "1"
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./docs:/app/docs
+      - ./evals:/app/evals
+      - ./benchmarks:/app/benchmarks
+      - ./scripts:/app/scripts
+      - ./tests:/app/tests
+      - ./frontend/src:/app/frontend/src:ro
+      - ${HOME}/.aws:/root/.aws
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 90s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: pramana-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:80/nginx-health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pgdata:

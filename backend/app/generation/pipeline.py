@@ -1,0 +1,581 @@
+"""Unified async RAG pipeline: Two-Tier Cache -> Hybrid Retrieval -> Two-Stage OpenUI."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+import unicodedata
+import uuid
+from collections.abc import Awaitable, Callable
+from dataclasses import asdict, dataclass, field
+from typing import Any, Literal
+
+import asyncpg
+import structlog
+
+from app.core.cache import TwoTierCache
+from app.core.config import Settings
+from app.core.db import get_corpus_version
+from app.core.logging import get_tracer, request_id_ctx
+from app.core.sessions import (
+    get_recent_history_turns,
+    persist_turn_pair,
+)
+from app.generation.abstention import build_abstention_openui, should_abstain_pre_llm
+from app.generation.greeting import build_greeting_openui, is_pure_greeting
+from app.generation.llm_gateway import BaseLLMProvider, compute_cost_usd
+from app.generation.openui_prompt import OPENUI_SYSTEM_PROMPT_PREFIX, build_user_prompt
+from app.generation.openui_stream import OpenUIStreamProcessor
+from app.retrieval.contextualizer import contextualize_query
+from app.retrieval.embedder import EmbedderService
+from app.retrieval.hybrid import RetrievedChunk, extract_needle_tokens, hybrid_retrieve
+from app.retrieval.reranker import RerankerService
+from app.voice.lang import detect_query_language
+
+logger = structlog.get_logger(__name__)
+_tracer = get_tracer("pramana.pipeline")
+
+
+@dataclass(slots=True)
+class PipelineTelemetry:
+    """Latency, batching, cache, and token cost telemetry for a query execution."""
+
+    request_id: str
+    pipeline_mode: str
+    detected_lang: str
+    corpus_version: int
+    abstained: bool
+    cache_tier: str | None
+    retrieval_ms: float
+    rerank_ms: float
+    ttft_ms: float
+    ttfa_ms: float | None
+    total_ms: float
+    batch_size: int
+    queue_wait_ms: float
+    tokens_in: int
+    tokens_out: int
+    estimated_usd: float
+    provider: str
+    model_id: str
+    session_id: str | None = None
+    raw_query: str | None = None
+    rewritten_query: str | None = None
+
+
+@dataclass(slots=True)
+class PipelineResult:
+    """Materialized result of a complete RAG pipeline invocation."""
+
+    openui_text: str
+    spoken_clauses: list[str]
+    citations: list[dict[str, Any]]
+    verified_citations: list[dict[str, object]]
+    stripped_citations: list[str]
+    telemetry: PipelineTelemetry
+
+
+def _serialize_citations(chunks: list[RetrievedChunk]) -> list[dict[str, Any]]:
+    return [
+        {
+            "chunk_id": c.chunk_id,
+            "document_id": c.document_id,
+            "doc_name": c.doc_name,
+            "page_number": c.page_number,
+            "section_title": c.section_title,
+            "chunk_index": c.chunk_index,
+            "content": c.content,
+            "dense_rank": c.dense_rank,
+            "lexical_rank": c.lexical_rank,
+            "rrf_score": round(c.rrf_score, 6),
+            "rerank_score": round(c.rerank_score, 6),
+        }
+        for c in chunks
+    ]
+
+
+async def _log_query(
+    pool: asyncpg.Pool,
+    query_text: str,
+    telemetry: PipelineTelemetry,
+) -> None:
+    try:
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO query_logs (
+                    id, request_id, pipeline_mode, query_text, detected_lang,
+                    abstained, cache_tier, retrieval_ms, rerank_ms, ttft_ms,
+                    ttfa_ms, total_ms, batch_size, queue_wait_ms, tokens_in,
+                    tokens_out, estimated_usd
+                )
+                VALUES (
+                    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+                    $11, $12, $13, $14, $15, $16, $17
+                )
+                """,
+                uuid.uuid4(),
+                telemetry.request_id,
+                telemetry.pipeline_mode,
+                query_text,
+                telemetry.detected_lang,
+                telemetry.abstained,
+                telemetry.cache_tier,
+                telemetry.retrieval_ms,
+                telemetry.rerank_ms,
+                telemetry.ttft_ms,
+                telemetry.ttfa_ms,
+                telemetry.total_ms,
+                telemetry.batch_size,
+                telemetry.queue_wait_ms,
+                telemetry.tokens_in,
+                telemetry.tokens_out,
+                telemetry.estimated_usd,
+            )
+    except Exception as exc:
+        logger.warning("query_log_persist_failed", error=str(exc))
+
+
+async def run_rag_pipeline(
+    *,
+    pool: asyncpg.Pool,
+    cache: TwoTierCache,
+    embedder: EmbedderService,
+    reranker: RerankerService,
+    llm_provider: BaseLLMProvider,
+    settings: Settings,
+    query: str,
+    lang_override: str | None = None,
+    pipeline_mode: Literal["optimized", "baseline"] | None = None,
+    document_ids: list[str] | None = None,
+    session_id: str | None = None,
+    on_stage: Callable[[str, str], Awaitable[None]] | None = None,
+    on_citations: Callable[[list[dict[str, Any]]], Awaitable[None]] | None = None,
+    on_ui_delta: Callable[[str], Awaitable[None]] | None = None,
+    tts_queue: asyncio.Queue[str | None] | None = None,
+) -> PipelineResult:
+    """Run full RAG pipeline with two-tier versioned cache and two-stage grounding."""
+    req_id = request_id_ctx.get()
+    mode: Literal["optimized", "baseline"] = pipeline_mode or settings.pipeline_mode
+    nfc_query = unicodedata.normalize("NFC", query).strip()
+    target_lang = detect_query_language(nfc_query, lang_override)
+    t_start = time.perf_counter()
+
+    with _tracer.start_as_current_span("rag.pipeline") as span:
+        span.set_attribute("pramana.request_id", req_id)
+        span.set_attribute("pramana.pipeline_mode", mode)
+        span.set_attribute("pramana.lang", target_lang)
+
+        corpus_version = await get_corpus_version(pool)
+        history_turns = await get_recent_history_turns(pool, session_id, limit_turns=4)
+        retrieval_query, was_rewritten = await contextualize_query(
+            nfc_query, history_turns, llm_provider=llm_provider
+        )
+        effective_lang = detect_query_language(retrieval_query, lang_override)
+        rewritten_out = retrieval_query if was_rewritten else None
+
+        # ------------------------------------------------------------------
+        # Pure Greeting / Identity Short-Circuit ($0.00; zero effect on factual probes)
+        # ------------------------------------------------------------------
+        if is_pure_greeting(nfc_query):
+            if on_citations is not None:
+                await on_citations([])
+            openui_greet, greet_tts = build_greeting_openui(target_lang)
+            ttft_ms = (time.perf_counter() - t_start) * 1000.0
+            if on_ui_delta is not None:
+                await on_ui_delta(openui_greet)
+            if tts_queue is not None:
+                await tts_queue.put(greet_tts)
+                await tts_queue.put(None)
+            total_ms = (time.perf_counter() - t_start) * 1000.0
+            tel = PipelineTelemetry(
+                request_id=req_id,
+                pipeline_mode=mode,
+                detected_lang=target_lang,
+                corpus_version=corpus_version,
+                abstained=False,
+                cache_tier=None,
+                retrieval_ms=0.0,
+                rerank_ms=0.0,
+                ttft_ms=round(ttft_ms, 2),
+                ttfa_ms=None,
+                total_ms=round(total_ms, 2),
+                batch_size=1,
+                queue_wait_ms=0.0,
+                tokens_in=0,
+                tokens_out=0,
+                estimated_usd=0.0,
+                provider=llm_provider.provider_name,
+                model_id=llm_provider.model_id,
+                session_id=session_id,
+                raw_query=nfc_query,
+                rewritten_query=None,
+            )
+            await _log_query(pool, nfc_query, tel)
+            if session_id:
+                await persist_turn_pair(
+                    pool,
+                    session_id=session_id,
+                    user_query=nfc_query,
+                    assistant_summary=greet_tts,
+                    openui_raw=openui_greet,
+                    citations=[],
+                    telemetry=asdict(tel),
+                )
+            return PipelineResult(
+                openui_text=openui_greet,
+                spoken_clauses=[greet_tts],
+                citations=[],
+                verified_citations=[],
+                stripped_citations=[],
+                telemetry=tel,
+            )
+
+        # ------------------------------------------------------------------
+        # Tier 1 Exact Cache (checked BEFORE embedding / DB / LLM)
+        # ------------------------------------------------------------------
+        if mode == "optimized":
+            if on_stage is not None:
+                await on_stage("cache", "Checking Tier 1 exact cache")
+            t1_hit = await cache.get_tier1_exact(
+                corpus_version=corpus_version,
+                lang=effective_lang,
+                query=retrieval_query,
+                document_ids=document_ids,
+            )
+            if t1_hit is not None:
+                p = t1_hit.payload
+                citations = p["citations"]
+                if on_citations is not None:
+                    await on_citations(citations)
+                ttft_ms = (time.perf_counter() - t_start) * 1000.0
+                if on_ui_delta is not None:
+                    await on_ui_delta(p["openui_text"])
+                if tts_queue is not None:
+                    for clause in p.get("spoken_clauses", []):
+                        await tts_queue.put(clause)
+                    await tts_queue.put(None)
+                total_ms = (time.perf_counter() - t_start) * 1000.0
+                tel = PipelineTelemetry(
+                    request_id=req_id,
+                    pipeline_mode=mode,
+                    detected_lang=target_lang,
+                    corpus_version=corpus_version,
+                    abstained=bool(p["abstained"]),
+                    cache_tier="tier1_exact",
+                    retrieval_ms=0.0,
+                    rerank_ms=0.0,
+                    ttft_ms=round(ttft_ms, 2),
+                    ttfa_ms=None,
+                    total_ms=round(total_ms, 2),
+                    batch_size=1,
+                    queue_wait_ms=0.0,
+                    tokens_in=0,
+                    tokens_out=0,
+                    estimated_usd=0.0,
+                    provider=llm_provider.provider_name,
+                    model_id=llm_provider.model_id,
+                    session_id=session_id,
+                    raw_query=nfc_query,
+                    rewritten_query=rewritten_out,
+                )
+                await _log_query(pool, nfc_query, tel)
+                if session_id:
+                    await persist_turn_pair(
+                        pool,
+                        session_id=session_id,
+                        user_query=nfc_query,
+                        assistant_summary=" ".join(p.get("spoken_clauses", []))[:1000],
+                        openui_raw=p["openui_text"],
+                        citations=citations,
+                        telemetry=asdict(tel),
+                    )
+                return PipelineResult(
+                    openui_text=p["openui_text"],
+                    spoken_clauses=list(p.get("spoken_clauses", [])),
+                    citations=citations,
+                    verified_citations=list(p.get("verified_citations", [])),
+                    stripped_citations=list(p.get("stripped_citations", [])),
+                    telemetry=tel,
+                )
+
+        # ------------------------------------------------------------------
+        # Query Embedding + Tier 2 Semantic Cache (>= 0.96)
+        # ------------------------------------------------------------------
+        if on_stage is not None:
+            await on_stage("retrieval", "Embedding query & executing hybrid search")
+
+        t_emb_start = time.perf_counter()
+        query_vec, embed_batch, embed_wait = await embedder.embed_query_with_stats(
+            retrieval_query, use_batcher=(mode == "optimized")
+        )
+        embed_ms = (time.perf_counter() - t_emb_start) * 1000.0
+
+        if mode == "optimized":
+            # Never match fuzzy Tier-2 semantic cache when exact policy/control needles appear
+            # (e.g. SC-7(4) vs SC-7(5) have >=0.96 dense cosine similarity but distinct controls).
+            has_needles = bool(extract_needle_tokens(retrieval_query))
+            t2_hit = (
+                None
+                if has_needles
+                else await cache.get_tier2_semantic(
+                    corpus_version=corpus_version,
+                    lang=effective_lang,
+                    query_embedding=query_vec,
+                    document_ids=document_ids,
+                )
+            )
+            if t2_hit is not None:
+                p = t2_hit.payload
+                citations = p["citations"]
+                if on_citations is not None:
+                    await on_citations(citations)
+                ttft_ms = (time.perf_counter() - t_start) * 1000.0
+                if on_ui_delta is not None:
+                    await on_ui_delta(p["openui_text"])
+                if tts_queue is not None:
+                    for clause in p.get("spoken_clauses", []):
+                        await tts_queue.put(clause)
+                    await tts_queue.put(None)
+                total_ms = (time.perf_counter() - t_start) * 1000.0
+                tel = PipelineTelemetry(
+                    request_id=req_id,
+                    pipeline_mode=mode,
+                    detected_lang=target_lang,
+                    corpus_version=corpus_version,
+                    abstained=bool(p["abstained"]),
+                    cache_tier="tier2_semantic",
+                    retrieval_ms=round(embed_ms, 2),
+                    rerank_ms=0.0,
+                    ttft_ms=round(ttft_ms, 2),
+                    ttfa_ms=None,
+                    total_ms=round(total_ms, 2),
+                    batch_size=embed_batch,
+                    queue_wait_ms=round(embed_wait, 2),
+                    tokens_in=0,
+                    tokens_out=0,
+                    estimated_usd=0.0,
+                    provider=llm_provider.provider_name,
+                    model_id=llm_provider.model_id,
+                    session_id=session_id,
+                    raw_query=nfc_query,
+                    rewritten_query=rewritten_out,
+                )
+                await _log_query(pool, nfc_query, tel)
+                if session_id:
+                    await persist_turn_pair(
+                        pool,
+                        session_id=session_id,
+                        user_query=nfc_query,
+                        assistant_summary=" ".join(p.get("spoken_clauses", []))[:1000],
+                        openui_raw=p["openui_text"],
+                        citations=citations,
+                        telemetry=asdict(tel),
+                    )
+                return PipelineResult(
+                    openui_text=p["openui_text"],
+                    spoken_clauses=list(p.get("spoken_clauses", [])),
+                    citations=citations,
+                    verified_citations=list(p.get("verified_citations", [])),
+                    stripped_citations=list(p.get("stripped_citations", [])),
+                    telemetry=tel,
+                )
+
+        # ------------------------------------------------------------------
+        # Hybrid Search (PG17 halfvec + 'simple'/pg_trgm) & Rerank
+        # ------------------------------------------------------------------
+        retrieval_res = await hybrid_retrieve(
+            pool=pool,
+            embedder=embedder,
+            reranker=reranker,
+            query=retrieval_query,
+            pipeline_mode=mode,
+            document_ids=document_ids,
+            precomputed_embedding=query_vec,
+            embed_batch_size=embed_batch,
+            embed_wait_ms=embed_wait,
+        )
+        retrieval_ms = embed_ms + retrieval_res.retrieval_ms
+        rerank_ms = retrieval_res.rerank_ms
+        serialized_citations = _serialize_citations(retrieval_res.chunks)
+
+        if on_citations is not None:
+            await on_citations(serialized_citations)
+
+        # ------------------------------------------------------------------
+        # Stage 1: Pre-LLM Abstention Gate ($0.00 short-circuit)
+        # ------------------------------------------------------------------
+        should_gate = (mode == "optimized") or (not retrieval_res.chunks)
+        if should_gate and should_abstain_pre_llm(
+            retrieval_res.chunks, settings.abstention_threshold
+        ):
+            if on_stage is not None:
+                await on_stage("abstention", "Stage 1 Pre-LLM abstention triggered")
+            closest_docs = [c.doc_name for c in retrieval_res.chunks]
+            openui_text, tts_msg = build_abstention_openui(target_lang, closest_docs)
+            ttft_ms = (time.perf_counter() - t_start) * 1000.0
+            if on_ui_delta is not None:
+                await on_ui_delta(openui_text)
+            if tts_queue is not None:
+                await tts_queue.put(tts_msg)
+                await tts_queue.put(None)
+
+            spoken_clauses = [tts_msg]
+            if mode == "optimized":
+                await cache.set_both(
+                    corpus_version=corpus_version,
+                    lang=effective_lang,
+                    query=retrieval_query,
+                    query_embedding=query_vec,
+                    payload={
+                        "openui_text": openui_text,
+                        "spoken_clauses": spoken_clauses,
+                        "citations": serialized_citations,
+                        "verified_citations": [],
+                        "stripped_citations": [],
+                        "abstained": True,
+                    },
+                    document_ids=document_ids,
+                )
+
+            total_ms = (time.perf_counter() - t_start) * 1000.0
+            tel = PipelineTelemetry(
+                request_id=req_id,
+                pipeline_mode=mode,
+                detected_lang=target_lang,
+                corpus_version=corpus_version,
+                abstained=True,
+                cache_tier=None,
+                retrieval_ms=round(retrieval_ms, 2),
+                rerank_ms=round(rerank_ms, 2),
+                ttft_ms=round(ttft_ms, 2),
+                ttfa_ms=None,
+                total_ms=round(total_ms, 2),
+                batch_size=retrieval_res.batch_size,
+                queue_wait_ms=round(retrieval_res.queue_wait_ms, 2),
+                tokens_in=0,
+                tokens_out=0,
+                estimated_usd=0.0,
+                provider=llm_provider.provider_name,
+                model_id=llm_provider.model_id,
+                session_id=session_id,
+                raw_query=nfc_query,
+                rewritten_query=rewritten_out,
+            )
+            await _log_query(pool, nfc_query, tel)
+            if session_id:
+                await persist_turn_pair(
+                    pool,
+                    session_id=session_id,
+                    user_query=nfc_query,
+                    assistant_summary=tts_msg,
+                    openui_raw=openui_text,
+                    citations=serialized_citations,
+                    telemetry=asdict(tel),
+                )
+            return PipelineResult(
+                openui_text=openui_text,
+                spoken_clauses=spoken_clauses,
+                citations=serialized_citations,
+                verified_citations=[],
+                stripped_citations=[],
+                telemetry=tel,
+            )
+
+        # ------------------------------------------------------------------
+        # Stage 2: Single-Pass OpenUI Generation + Citation Verification
+        # ------------------------------------------------------------------
+        if on_stage is not None:
+            await on_stage("generation", "Streaming single-pass OpenUI response")
+
+        first_token_ms: float | None = None
+
+        async def _forward_delta(delta_txt: str) -> None:
+            nonlocal first_token_ms
+            if first_token_ms is None:
+                first_token_ms = (time.perf_counter() - t_start) * 1000.0
+            if on_ui_delta is not None:
+                await on_ui_delta(delta_txt)
+
+        user_prompt = build_user_prompt(retrieval_query, target_lang, retrieval_res.chunks)
+        processor = OpenUIStreamProcessor(
+            chunks=retrieval_res.chunks,
+            target_lang=target_lang,
+            on_ui_delta=_forward_delta,
+            tts_queue=tts_queue,
+        )
+
+        llm_stream = llm_provider.stream_openui(
+            system_prefix=OPENUI_SYSTEM_PROMPT_PREFIX,
+            user_prompt=user_prompt,
+            max_output_tokens=settings.max_output_tokens,
+            token_budget=settings.request_token_budget,
+        )
+        stream_res = await processor.consume(llm_stream)
+
+        total_ms = (time.perf_counter() - t_start) * 1000.0
+        ttft_ms = first_token_ms if first_token_ms is not None else total_ms
+        cost_usd = compute_cost_usd(
+            llm_provider.model_id, stream_res.tokens_in, stream_res.tokens_out
+        )
+
+        if mode == "optimized":
+            await cache.set_both(
+                corpus_version=corpus_version,
+                lang=effective_lang,
+                query=retrieval_query,
+                query_embedding=query_vec,
+                payload={
+                    "openui_text": stream_res.openui_text,
+                    "spoken_clauses": stream_res.spoken_clauses,
+                    "citations": serialized_citations,
+                    "verified_citations": stream_res.verified_citations,
+                    "stripped_citations": stream_res.stripped_citations,
+                    "abstained": stream_res.abstained,
+                },
+                document_ids=document_ids,
+            )
+
+        tel = PipelineTelemetry(
+            request_id=req_id,
+            pipeline_mode=mode,
+            detected_lang=target_lang,
+            corpus_version=corpus_version,
+            abstained=stream_res.abstained,
+            cache_tier=None,
+            retrieval_ms=round(retrieval_ms, 2),
+            rerank_ms=round(rerank_ms, 2),
+            ttft_ms=round(ttft_ms, 2),
+            ttfa_ms=None,
+            total_ms=round(total_ms, 2),
+            batch_size=retrieval_res.batch_size,
+            queue_wait_ms=round(retrieval_res.queue_wait_ms, 2),
+            tokens_in=stream_res.tokens_in,
+            tokens_out=stream_res.tokens_out,
+            estimated_usd=cost_usd,
+            provider=llm_provider.provider_name,
+            model_id=llm_provider.model_id,
+            session_id=session_id,
+            raw_query=nfc_query,
+            rewritten_query=rewritten_out,
+        )
+        await _log_query(pool, nfc_query, tel)
+        if session_id:
+            await persist_turn_pair(
+                pool,
+                session_id=session_id,
+                user_query=nfc_query,
+                assistant_summary=" ".join(stream_res.spoken_clauses)[:1000]
+                or stream_res.openui_text[:1000],
+                openui_raw=stream_res.openui_text,
+                citations=serialized_citations,
+                telemetry=asdict(tel),
+            )
+        return PipelineResult(
+            openui_text=stream_res.openui_text,
+            spoken_clauses=stream_res.spoken_clauses,
+            citations=serialized_citations,
+            verified_citations=stream_res.verified_citations,
+            stripped_citations=stream_res.stripped_citations,
+            telemetry=tel,
+        )
