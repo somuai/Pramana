@@ -1,0 +1,100 @@
+@layer theme, base, openui, components, utilities;
+@import "tailwindcss";
+@import "@openuidev/react-ui/layered/styles/index.css";
+
+@theme {
+  --font-serif: "Newsreader", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", "Inter", "Noto Sans Devanagari", "Noto Sans Bengali", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-ui: "Inter", "Plus Jakarta Sans", "Noto Sans Devanagari", "Noto Sans Bengali", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #ffffff;
+  --color-rail: #f7f6f3;
+  --color-surface: #faf9f7;
+  --color-hairline: rgba(24, 24, 27, 0.08);
+  --color-hairline-hover: rgba(24, 24, 27, 0.16);
+  --color-ink: #18181b;
+  --color-ink-secondary: #52525b;
+  --color-ink-muted: #78716c;
+  --color-cobalt: #1d4ed8;
+  --color-cobalt-tint: #eff6ff;
+  --color-grounded: #166534;
+  --color-grounded-tint: #f0fdf4;
+  --color-abstain-ink: #92400e;
+  --color-abstain-surface: #fffbeb;
+  --color-abstain-border: #fde68a;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: hidden;
+    background-color: #ffffff;
+    color: #18181b;
+    font-family: var(--font-sans);
+    font-weight: 400;
+  }
+
+  * {
+    border-color: rgba(24, 24, 27, 0.08);
+  }
+}
+
+.font-editorial {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+}
+
+.font-ui {
+  font-family: var(--font-ui);
+  font-feature-settings: "cv01" 1, "ss03" 1;
+}
+
+.font-ui-510 {
+  font-family: var(--font-ui);
+  font-weight: 510;
+  font-feature-settings: "cv01" 1, "ss03" 1;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+.composer-dock-shadow {
+  box-shadow: 0 4px 20px rgba(24, 24, 27, 0.06);
+}
+
+/* Restrained paper scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #e6e4df;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #d6d3cc;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
