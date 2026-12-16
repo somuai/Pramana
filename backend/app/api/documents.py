@@ -7,6 +7,11 @@ import uuid
 from fastapi import APIRouter, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse
 
+from app.ingestion.parser import (
+    CorruptDocumentError,
+    EncryptedPDFError,
+    ScannedPDFNoTextError,
+)
 from app.ingestion.service import (
     delete_document,
     ingest_document,
@@ -17,6 +22,7 @@ from app.ingestion.service import (
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 _ALLOWED_EXTENSIONS = {".pdf", ".txt"}
+_MAX_UPLOAD_BYTES = 100 * 1024 * 1024  # 100 MB per file guard
 
 
 @router.post("/upload")
@@ -42,9 +48,16 @@ async def upload_documents(
                 detail=f"Unsupported file '{filename}'. Only PDF and TXT are allowed.",
             )
         raw_bytes = await upload.read()
+        if len(raw_bytes) > _MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                status_code=413,
+                detail=f"File '{filename}' exceeds the 100 MB upload limit.",
+            )
         try:
             res = await ingest_document(pool, embedder, filename, raw_bytes)
-        except ValueError as exc:
+        except ScannedPDFNoTextError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except (EncryptedPDFError, CorruptDocumentError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
         latest_version = res.corpus_version

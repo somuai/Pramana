@@ -62,6 +62,24 @@ _RETRIEVAL_STOPWORDS = frozenset({
 })
 
 
+def condense_long_query_for_retrieval(query: str, max_chars: int = 1200) -> str:
+    """Keep trailing question + extracted policy codes + lead excerpt within E5's 512-token limit.
+
+    Prevents intfloat/multilingual-e5-small from silently truncating the actual question when a user
+    pastes a 400-800 word email or contract clause followed by 'Does this violate our policy?'.
+    """
+    nfc = unicodedata.normalize("NFC", query or "").strip()
+    if len(nfc) <= max_chars:
+        return nfc
+
+    needles = extract_needle_tokens(nfc)
+    needle_str = (" " + " ".join(needles[:8])) if needles else ""
+    tail = nfc[-440:].strip()
+    lead_budget = max(200, max_chars - len(tail) - len(needle_str) - 12)
+    lead = nfc[:lead_budget].strip()
+    return f"{tail}{needle_str}\n{lead}".strip()
+
+
 def strip_ui_phrasing_for_retrieval(query: str) -> str:
     """Strip presentation/layout boilerplate (charts, tabs, executive view) before retrieval/rerank."""
     nfc = unicodedata.normalize("NFC", query).strip()
@@ -70,7 +88,8 @@ def strip_ui_phrasing_for_retrieval(query: str) -> str:
     stripped = re.sub(r"\s+", " ", stripped).strip(" ,.;:-")
     # Guard: only adopt stripped form if >= 3 substantive content chars/tokens remain
     words = re.findall(r"[\w\u0900-\u097F\u0980-\u09FF]{2,}", stripped)
-    return stripped if len(words) >= 3 else nfc
+    chosen = stripped if len(words) >= 3 else nfc
+    return condense_long_query_for_retrieval(chosen)
 
 
 def build_or_tsquery_expr(query: str) -> str:

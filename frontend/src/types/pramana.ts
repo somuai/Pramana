@@ -164,6 +164,11 @@ export interface WsErrorEvent {
   message?: string;
 }
 
+export interface WsPongEvent {
+  type: "pong";
+  ts?: number;
+}
+
 export type WsIncomingFrame =
   | WsStageEvent
   | WsCitationsEvent
@@ -171,7 +176,8 @@ export type WsIncomingFrame =
   | WsAudioChunkEvent
   | WsTranscriptEvent
   | WsDoneEvent
-  | WsErrorEvent;
+  | WsErrorEvent
+  | WsPongEvent;
 
 export type ExecutionStepKey = "cache" | "retrieval" | "rerank" | "generation" | "voice" | "done";
 

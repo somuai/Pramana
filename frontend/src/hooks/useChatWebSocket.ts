@@ -204,6 +204,9 @@ export function useChatWebSocket(options: UseChatWebSocketOptions = {}) {
           }));
           break;
         }
+        case "pong": {
+          break;
+        }
       }
     },
     [updateActiveTurn],
@@ -271,8 +274,20 @@ export function useChatWebSocket(options: UseChatWebSocketOptions = {}) {
   React.useEffect(() => {
     unmountedRef.current = false;
     connect();
+    // Keep Cloudflare Tunnel / reverse proxies alive across >100s idle tabs
+    const heartbeat = window.setInterval(() => {
+      const ws = wsRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify({ type: "ping", ts: Date.now() }));
+        } catch {
+          // reconnect handled by onclose
+        }
+      }
+    }, 35000);
     return () => {
       unmountedRef.current = true;
+      window.clearInterval(heartbeat);
       if (reconnectTimerRef.current !== null) {
         window.clearTimeout(reconnectTimerRef.current);
       }
@@ -380,10 +395,10 @@ export function useChatWebSocket(options: UseChatWebSocketOptions = {}) {
     [sendPayload],
   );
 
-  const sendBargeIn = React.useCallback(() => {
+  const sendBargeIn = React.useCallback((cancelStream = false) => {
     const ws = wsRef.current;
     if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: "barge_in" }));
+      ws.send(JSON.stringify({ type: "barge_in", cancel_stream: cancelStream }));
     }
     updateActiveTurn((turn) => ({
       ...turn,

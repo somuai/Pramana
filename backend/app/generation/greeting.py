@@ -277,3 +277,106 @@ def build_clarification_needed_openui(lang: str) -> tuple[str, str]:
         f"fu2 = FollowUpItem({json.dumps(fu_list[1], ensure_ascii=False)})",
     ]
     return "\n".join(lines), copy["tts"]
+
+
+_CATALOG_QUERY_RE = re.compile(
+    r"^(?:please\s+|can you\s+|could you\s+)?"
+    r"(?:"
+    r"(?:what|which)\s+(?:documents?|docs|files?|pdfs?|policies|reports?)\s+"
+    r"(?:are\s+(?:in\s+here|uploaded|indexed|loaded|available|in\s+the\s+(?:knowledge\s+base|corpus|system|workspace))|do\s+(?:you|we)\s+have)"
+    r"|(?:list|show|display)\s+(?:all\s+|the\s+)?(?:uploaded\s+|indexed\s+|available\s+)?(?:documents?|docs|files?|pdfs?|policies|reports?|knowledge\s+base)(?:\s+(?:in\s+here|uploaded|indexed|loaded|available|in\s+(?:the\s+)?(?:knowledge\s+base|corpus|system|workspace|hindi|bengali|english)))?"
+    r"|(?:how\s+many)\s+(?:documents?|docs|files?|pdfs?|policies|reports?)\s+(?:are\s+(?:uploaded|indexed|loaded|available|in\s+here)|do\s+(?:you|we)\s+have)"
+    r"|.*(?:कौन[- ]?कौन\s*(?:से|सी)?\s+(?:दस्तावेज़|फाइलें?|फ़ाइलें?|पीडीएफ)|कितन[ेी]\s+(?:दस्तावेज़|फाइलें?|फ़ाइलें?)).*(?:हैं|अपलोड).*"
+    r"|.*(?:কী\s+কী|কোন\s+কোন|কতগুলো)\s+(?:নথি|ডকুমেন্ট|ফাইল|পিডিএফ).*(?:আছে|আপলোড).*"
+    r"|\b(?:kitn[ei]|kaun\s+kaun\s+s[ei])\s+(?:files?|documents?|pdfs?)\s+(?:hain|hai|loaded|uploaded)\b"
+    r"|\b(?:ki\s+ki|kon\s+kon)\s+(?:file|files|document|documents|pdf)\s+(?:ache|achhe|aachen)\b"
+    r")\s*[?.।!]*$",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_EMPTY_CORPUS_COPY = {
+    "en": {
+        "title": "No Documents Indexed Yet",
+        "verdict": "Upload a PDF or TXT document in the left Knowledge Base rail (or click Add PDF) to start asking grounded questions.",
+        "tts": "Your knowledge base is currently empty. Please upload a PDF or text document in the left sidebar first.",
+    },
+    "hi": {
+        "title": "अभी कोई दस्तावेज़ अपलोड नहीं है",
+        "verdict": "प्रमाण-आधारित उत्तर पाने के लिए कृपया बाईं ओर Knowledge Base में PDF या TXT फ़ाइल अपलोड करें।",
+        "tts": "आपका ज्ञान आधार अभी खाली है। कृपया पहले बाईं ओर कोई PDF या टेक्स्ट फ़ाइल अपलोड करें।",
+    },
+    "bn": {
+        "title": "এখনও কোনো নথি আপলোড করা হয়নি",
+        "verdict": "প্রমাণ-ভিত্তিক উত্তর পেতে বাম দিকের Knowledge Base থেকে একটি PDF বা TXT নথি আপলোড করুন।",
+        "tts": "আপনার নলেজ বেস বর্তমানে খালি। অনুগ্রহ করে প্রথমে একটি PDF বা টেক্সট ফাইল আপলোড করুন।",
+    },
+}
+
+
+def is_catalog_inventory_query(query: str) -> bool:
+    """Return True strictly for workspace corpus-inventory questions (what files/docs are loaded)."""
+    clean = unicodedata.normalize("NFC", query or "").strip()
+    if not clean or len(clean) > 140:
+        return False
+    return bool(_CATALOG_QUERY_RE.match(clean))
+
+
+def build_empty_corpus_openui(lang: str) -> tuple[str, str]:
+    """Emit a localized OpenUI 1.0 upload prompt when 0 documents are indexed."""
+    copy = _EMPTY_CORPUS_COPY.get(lang, _EMPTY_CORPUS_COPY["en"])
+    lines = [
+        "root = Stack([hdr, verdict])",
+        f"hdr = CardHeader({json.dumps(copy['title'], ensure_ascii=False)}, null)",
+        f'verdict = Callout("warning", {json.dumps(copy["title"], ensure_ascii=False)}, {json.dumps(copy["verdict"], ensure_ascii=False)})',
+    ]
+    return "\n".join(lines), copy["tts"]
+
+
+def build_catalog_openui(
+    docs: list[dict],
+    corpus_version: int,
+    lang: str,
+) -> tuple[str, str]:
+    """Build a scannable OpenUI 1.0 inventory dashboard from live PostgreSQL documents rows."""
+    if not docs:
+        return build_empty_corpus_openui(lang)
+
+    total_docs = len(docs)
+    total_pages = sum(int(d.get("page_count") or 0) for d in docs)
+    langs_present = sorted({str(d.get("language") or "en").upper() for d in docs})
+    langs_str = " · ".join(langs_present)
+
+    titles_by_lang = {
+        "en": ("Indexed Knowledge Base", "Corpus Summary", f"{total_docs} documents totaling {total_pages} pages are indexed across {langs_str} (corpus v{corpus_version})."),
+        "hi": ("अनुक्रमित ज्ञान आधार", "सारांश", f"{total_docs} दस्तावेज़ ({total_pages} पृष्ठ) {langs_str} में अनुक्रमित हैं (corpus v{corpus_version})।"),
+        "bn": ("ইনডেক্সকৃত নলেজ বেস", "সারসংক্ষেপ", f"মোট {total_docs}টি নথি ({total_pages} পৃষ্ঠা) {langs_str} ভাষায় ইনডেক্স করা আছে (corpus v{corpus_version})।"),
+    }
+    hdr_title, verdict_title, verdict_desc = titles_by_lang.get(lang, titles_by_lang["en"])
+
+    shown = docs[:12]
+    col_names = [str(d.get("filename") or "document") for d in shown]
+    col_langs = [str(d.get("language") or "en").upper() for d in shown]
+    col_pages = [f"{int(d.get('page_count') or 0)}p" for d in shown]
+    col_chunks = [str(int(d.get("chunk_count") or 0)) for d in shown]
+
+    lines = [
+        "root = Stack([hdr, verdict, kpis, tbl, followups])",
+        f"hdr = CardHeader({json.dumps(hdr_title, ensure_ascii=False)}, {json.dumps(f'Live PostgreSQL catalog · v{corpus_version}', ensure_ascii=False)})",
+        f'verdict = Callout("info", {json.dumps(verdict_title, ensure_ascii=False)}, {json.dumps(verdict_desc, ensure_ascii=False)})',
+        "kpis = SnippetCardBlock([k_docs, k_pages, k_langs])",
+        f'k_docs = SnippetCardItem("docs", IconText(Icon("file-text", "files"), "neutral", "m", "Documents", "Indexed", false, "horizontal"), BoldText("number", {json.dumps(str(total_docs))}))',
+        f'k_pages = SnippetCardItem("pages", IconText(Icon("book-open", "general"), "neutral", "m", "Pages", "Total", false, "horizontal"), BoldText("number", {json.dumps(str(total_pages))}))',
+        f'k_langs = SnippetCardItem("langs", IconText(Icon("languages", "text"), "neutral", "m", "Languages", "Active", false, "horizontal"), BoldText("text", {json.dumps(langs_str)}))',
+        (
+            "tbl = Table(["
+            f"Col(\"Document\", {json.dumps(col_names, ensure_ascii=False)}), "
+            f"Col(\"Lang\", {json.dumps(col_langs, ensure_ascii=False)}), "
+            f"Col(\"Pages\", {json.dumps(col_pages, ensure_ascii=False)}), "
+            f"Col(\"Chunks\", {json.dumps(col_chunks, ensure_ascii=False)})"
+            "])"
+        ),
+        "followups = FollowUpBlock([fu1, fu2])",
+        'fu1 = FollowUpItem("Compare NIST controls SC-7(4) and SC-7(5)")',
+        'fu2 = FollowUpItem("Compare standard SSO session lifetime versus privileged administrative sessions")',
+    ]
+    return "\n".join(lines), verdict_desc

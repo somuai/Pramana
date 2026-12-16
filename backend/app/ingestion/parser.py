@@ -24,6 +24,18 @@ class PageSection:
     text: str
 
 
+class EncryptedPDFError(ValueError):
+    """Raised when an uploaded PDF is password-protected or encrypted."""
+
+
+class CorruptDocumentError(ValueError):
+    """Raised when an uploaded file fails format or decode validation."""
+
+
+class ScannedPDFNoTextError(ValueError):
+    """Raised when an image-only PDF yields zero selectable text."""
+
+
 @dataclass(slots=True)
 class ParsedDocument:
     """Normalized representation of an ingested PDF or UTF-8 TXT document."""
@@ -124,8 +136,22 @@ def _is_heading_line(
 
 def _parse_pdf_sync(filename: str, raw_bytes: bytes) -> ParsedDocument:
     """Synchronously extract 1-indexed pages and section titles using PyMuPDF."""
-    doc = fitz.open(stream=raw_bytes, filetype="pdf")
+    if not raw_bytes.lstrip().startswith(b"%PDF-"):
+        raise CorruptDocumentError(
+            f"'{filename}' does not appear to be a valid PDF file."
+        )
     try:
+        doc = fitz.open(stream=raw_bytes, filetype="pdf")
+    except Exception as exc:
+        raise CorruptDocumentError(
+            f"Could not open '{filename}'. The PDF may be corrupted."
+        ) from exc
+
+    try:
+        if getattr(doc, "is_encrypted", False) or getattr(doc, "needs_pass", False):
+            raise EncryptedPDFError(
+                f"Password-protected PDF '{filename}' is not supported. Unlock the PDF and re-upload."
+            )
         raw_page_dicts: list[dict] = []
         raw_page_lines: list[list[str]] = []
         all_font_sizes: list[float] = []
@@ -211,6 +237,12 @@ def _parse_pdf_sync(filename: str, raw_bytes: bytes) -> ParsedDocument:
         page_count = max(1, len(raw_page_dicts))
     finally:
         doc.close()
+
+    total_extracted = sum(len(part.strip()) for part in full_text_parts)
+    if not sections or total_extracted == 0:
+        raise ScannedPDFNoTextError(
+            f"No selectable text found in '{filename}' — scanned image-only PDFs require OCR before upload."
+        )
 
     language = detect_script_language("\n".join(full_text_parts))
     return ParsedDocument(

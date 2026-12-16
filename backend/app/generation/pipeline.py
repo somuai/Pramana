@@ -25,8 +25,11 @@ from app.core.sessions import (
 from app.generation.abstention import build_abstention_openui, should_abstain_pre_llm
 from app.generation.greeting import (
     analyze_greeting,
+    build_catalog_openui,
     build_clarification_needed_openui,
+    build_empty_corpus_openui,
     build_greeting_openui,
+    is_catalog_inventory_query,
 )
 from app.generation.llm_gateway import (
     BaseLLMProvider,
@@ -35,9 +38,14 @@ from app.generation.llm_gateway import (
 )
 from app.generation.openui_prompt import OPENUI_SYSTEM_PROMPT_PREFIX, build_user_prompt
 from app.generation.openui_stream import OpenUIStreamProcessor
+from app.ingestion.service import list_documents
 from app.retrieval.contextualizer import analyze_clarification, contextualize_query
 from app.retrieval.embedder import EmbedderService
-from app.retrieval.hybrid import RetrievedChunk, hybrid_retrieve
+from app.retrieval.hybrid import (
+    RetrievedChunk,
+    condense_long_query_for_retrieval,
+    hybrid_retrieve,
+)
 from app.retrieval.reranker import RerankerService
 from app.voice.lang import detect_explicit_language_request, detect_query_language
 
@@ -102,6 +110,16 @@ def _serialize_citations(chunks: list[RetrievedChunk]) -> list[dict[str, Any]]:
         }
         for c in chunks
     ]
+
+
+async def _get_indexed_doc_count(pool: asyncpg.Pool) -> int:
+    """Return number of indexed documents; returns 1 on non-DB unit test mocks."""
+    try:
+        async with pool.acquire() as conn:
+            val = await conn.fetchval("SELECT COUNT(*) FROM documents")
+        return int(val or 0)
+    except (TypeError, AttributeError):
+        return 1
 
 
 async def _log_query(
@@ -335,6 +353,72 @@ async def run_rag_pipeline(
             )
 
         # ------------------------------------------------------------------
+        # Empty Knowledge Base & Live Corpus Catalog Fast-Path ($0.00)
+        # ------------------------------------------------------------------
+        is_catalog = is_catalog_inventory_query(nfc_query)
+        total_indexed_docs = await _get_indexed_doc_count(pool)
+        if total_indexed_docs == 0 or is_catalog:
+            docs_catalog, live_ver = await list_documents(pool)
+            if not docs_catalog:
+                openui_cat, cat_tts = build_empty_corpus_openui(target_lang)
+            else:
+                openui_cat, cat_tts = build_catalog_openui(
+                    docs_catalog, live_ver, target_lang
+                )
+            if on_citations is not None:
+                await on_citations([])
+            ttft_ms = (time.perf_counter() - t_start) * 1000.0
+            if on_ui_delta is not None:
+                await on_ui_delta(openui_cat)
+            if tts_queue is not None:
+                await tts_queue.put(cat_tts)
+                await tts_queue.put(None)
+            total_ms = (time.perf_counter() - t_start) * 1000.0
+            tel = PipelineTelemetry(
+                request_id=req_id,
+                pipeline_mode=mode,
+                detected_lang=target_lang,
+                corpus_version=corpus_version,
+                abstained=False,
+                cache_tier=None,
+                retrieval_ms=0.0,
+                rerank_ms=0.0,
+                ttft_ms=round(ttft_ms, 2),
+                ttfa_ms=None,
+                total_ms=round(total_ms, 2),
+                batch_size=1,
+                queue_wait_ms=0.0,
+                tokens_in=0,
+                tokens_out=0,
+                estimated_usd=0.0,
+                provider=initial_llm.provider_name,
+                model_id=initial_llm.model_id,
+                routing_reason=initial_route_reason,
+                session_id=session_id,
+                raw_query=nfc_query,
+                rewritten_query=None,
+            )
+            await _log_query(pool, nfc_query, tel)
+            if session_id:
+                await persist_turn_pair(
+                    pool,
+                    session_id=session_id,
+                    user_query=nfc_query,
+                    assistant_summary=cat_tts,
+                    openui_raw=openui_cat,
+                    citations=[],
+                    telemetry=asdict(tel),
+                )
+            return PipelineResult(
+                openui_text=openui_cat,
+                spoken_clauses=[cat_tts],
+                citations=[],
+                verified_citations=[],
+                stripped_citations=[],
+                telemetry=tel,
+            )
+
+        # ------------------------------------------------------------------
         # Tier 1 Exact Cache (checked BEFORE embedding / DB / LLM)
         # ------------------------------------------------------------------
         if mode == "optimized" and clarification_style is None:
@@ -410,9 +494,10 @@ async def run_rag_pipeline(
         if on_stage is not None:
             await on_stage("retrieval", "Embedding query & executing hybrid search")
 
+        retrieval_embed_text = condense_long_query_for_retrieval(retrieval_query)
         t_emb_start = time.perf_counter()
         query_vec, embed_batch, embed_wait = await embedder.embed_query_with_stats(
-            retrieval_query, use_batcher=(mode == "optimized")
+            retrieval_embed_text, use_batcher=(mode == "optimized")
         )
         embed_ms = (time.perf_counter() - t_emb_start) * 1000.0
 

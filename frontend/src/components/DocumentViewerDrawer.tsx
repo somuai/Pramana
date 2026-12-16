@@ -1,6 +1,7 @@
 import * as React from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
@@ -16,6 +17,7 @@ import type { DocumentItem } from "@/types/pramana";
 
 export interface DocumentViewerDrawerProps {
   document: DocumentItem | null;
+  missingDocRef?: { docName: string; pageNumber: number } | null;
   pageNumber: number;
   searchQuery?: string;
   onPageChange: (page: number) => void;
@@ -43,6 +45,7 @@ function renderHighlightedText(text: string, query: string): React.ReactNode {
 
 export function DocumentViewerDrawer({
   document: doc,
+  missingDocRef = null,
   pageNumber,
   searchQuery = "",
   onPageChange,
@@ -54,6 +57,7 @@ export function DocumentViewerDrawer({
   const [txtContent, setTxtContent] = React.useState<string | null>(null);
   const [txtLoading, setTxtLoading] = React.useState(false);
   const [txtError, setTxtError] = React.useState<string | null>(null);
+  const [pdfNotFound, setPdfNotFound] = React.useState(false);
 
   React.useEffect(() => {
     setPageInput(String(pageNumber));
@@ -64,19 +68,39 @@ export function DocumentViewerDrawer({
   }, [searchQuery]);
 
   React.useEffect(() => {
-    if (!doc) return;
+    if (!doc && !missingDocRef) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [doc, onClose]);
+  }, [doc, missingDocRef, onClose]);
 
   const isPdf = Boolean(
     doc &&
       (doc.file_type.toLowerCase() === "pdf" ||
         doc.filename.toLowerCase().endsWith(".pdf")),
   );
+
+  React.useEffect(() => {
+    setPdfNotFound(false);
+    if (!doc || !isPdf) return;
+    let cancelled = false;
+    void fetch(`/api/documents/${encodeURIComponent(doc.id)}/file`, {
+      method: "HEAD",
+    })
+      .then((res) => {
+        if (!cancelled && res.status === 404) {
+          setPdfNotFound(true);
+        }
+      })
+      .catch(() => {
+        // Ignore offline/network race; iframe handles transient failures
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [doc, isPdf]);
 
   React.useEffect(() => {
     if (!doc || isPdf) {
@@ -124,9 +148,12 @@ export function DocumentViewerDrawer({
     ? `${fileUrl}#page=${clampedPage}&view=FitH`
     : "";
 
+  const displayName = doc?.filename || missingDocRef?.docName || "";
+  const isUnavailable = Boolean(missingDocRef && !doc) || pdfNotFound;
+
   return (
     <AnimatePresence>
-      {doc && (
+      {(doc || missingDocRef) && (
         <div className="fixed inset-0 z-50 flex justify-end">
           <motion.div
             initial={{ opacity: 0 }}
@@ -139,7 +166,7 @@ export function DocumentViewerDrawer({
 
           <motion.section
             role="dialog"
-            aria-label={`Document Viewer: ${formatDocTitle(doc.filename)}`}
+            aria-label={`Document Viewer: ${formatDocTitle(displayName)}`}
             initial={reduce ? { opacity: 0 } : { opacity: 0, x: 28 }}
             animate={{ opacity: 1, x: 0 }}
             exit={reduce ? { opacity: 0 } : { opacity: 0, x: 28 }}
@@ -154,20 +181,21 @@ export function DocumentViewerDrawer({
                 </span>
                 <div className="min-w-0">
                   <h2
-                    title={doc.filename}
+                    title={displayName}
                     className="truncate text-[13.5px] font-medium text-[#18181B]"
                   >
-                    {formatDocTitle(doc.filename)}
+                    {formatDocTitle(displayName)}
                   </h2>
                   <p className="font-mono text-[11px] text-[#78716C] tabular-nums">
-                    {doc.filename} · {doc.page_count} page
-                    {doc.page_count === 1 ? "" : "s"}
+                    {isUnavailable
+                      ? `${displayName} · Removed from corpus`
+                      : `${displayName} · ${doc?.page_count ?? 1} page${(doc?.page_count ?? 1) === 1 ? "" : "s"}`}
                   </p>
                 </div>
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
-                {isPdf ? (
+                {doc && !isUnavailable && isPdf ? (
                   <form
                     onSubmit={commitPageInput}
                     className="inline-flex items-center gap-1 rounded-lg border border-[#E6E4DF] bg-white px-1.5 py-1 text-[12px] text-[#52525B]"
@@ -206,7 +234,7 @@ export function DocumentViewerDrawer({
                       <ChevronRight className="h-3.5 w-3.5" />
                     </button>
                   </form>
-                ) : (
+                ) : doc && !isUnavailable ? (
                   <div className="relative flex items-center">
                     <Search className="pointer-events-none absolute left-2.5 h-3 w-3 text-[#78716C]" />
                     <input
@@ -217,17 +245,19 @@ export function DocumentViewerDrawer({
                       className="h-7 w-40 rounded-lg border border-[#E6E4DF] bg-white pl-7 pr-2 text-[12px] text-[#18181B] placeholder:text-[#78716C] focus:border-[#1D4ED8] focus:outline-none"
                     />
                   </div>
-                )}
+                ) : null}
 
-                <a
-                  href={isPdf ? pdfIframeSrc : fileUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  title="Open raw document in browser tab"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E6E4DF] bg-white text-[#52525B] hover:border-[#D6D3CC] hover:text-[#18181B] transition-colors"
-                >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+                {doc && !isUnavailable && (
+                  <a
+                    href={isPdf ? pdfIframeSrc : fileUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    title="Open raw document in browser tab"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-[#E6E4DF] bg-white text-[#52525B] hover:border-[#D6D3CC] hover:text-[#18181B] transition-colors"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                )}
 
                 <button
                   type="button"
@@ -242,10 +272,30 @@ export function DocumentViewerDrawer({
 
             {/* Body */}
             <div className="flex-1 overflow-hidden bg-[#FAF9F7]">
-              {isPdf ? (
+              {isUnavailable ? (
+                <div className="flex h-full items-center justify-center p-8">
+                  <div className="max-w-md rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-5 text-[#92400E] space-y-2">
+                    <div className="flex items-center gap-2 text-[13.5px] font-medium">
+                      <AlertTriangle className="h-4 w-4 shrink-0" />
+                      <span>Source document is no longer in the knowledge base</span>
+                    </div>
+                    <p className="text-[13px] leading-relaxed">
+                      <span className="font-medium">
+                        {formatDocTitle(displayName)}
+                      </span>{" "}
+                      {(missingDocRef?.pageNumber || pageNumber) > 0
+                        ? `(p. ${missingDocRef?.pageNumber ?? pageNumber}) `
+                        : ""}
+                      was removed after this conversation turn was recorded.
+                      Retrieved excerpt quotes remain visible in the Sources
+                      inspector.
+                    </p>
+                  </div>
+                </div>
+              ) : isPdf ? (
                 <iframe
                   key={pdfIframeSrc}
-                  title={doc.filename}
+                  title={displayName}
                   src={pdfIframeSrc}
                   className="h-full w-full border-0 bg-white"
                 />

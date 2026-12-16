@@ -103,6 +103,10 @@ export function App() {
   const [activeChunkId, setActiveChunkId] = React.useState<string | null>(null);
 
   const [viewerDoc, setViewerDoc] = React.useState<DocumentItem | null>(null);
+  const [viewerMissingRef, setViewerMissingRef] = React.useState<{
+    docName: string;
+    pageNumber: number;
+  } | null>(null);
   const [viewerPage, setViewerPage] = React.useState<number>(1);
   const [viewerSearch, setViewerSearch] = React.useState<string>("");
 
@@ -232,6 +236,7 @@ export function App() {
   };
 
   const handleOpenDocument = (doc: DocumentItem, page = 1, search = "") => {
+    setViewerMissingRef(null);
     setViewerDoc(doc);
     setViewerPage(Math.max(1, page));
     setViewerSearch(search);
@@ -249,12 +254,16 @@ export function App() {
       );
     if (found) {
       handleOpenDocument(found, pageNumber, inspectedTurn?.query ?? "");
+    } else {
+      setViewerDoc(null);
+      setViewerPage(Math.max(1, pageNumber));
+      setViewerMissingRef({ docName, pageNumber });
     }
   };
 
   const handleNewChat = () => {
     voice.stop();
-    ws.sendBargeIn();
+    ws.sendBargeIn(true);
     ws.clearTurns();
     setSelectedTurnId(null);
     setActiveChunkId(null);
@@ -265,7 +274,7 @@ export function App() {
   const handleSelectSession = async (sessionId: string) => {
     if (sessionId === activeSessionId && ws.turns.length > 0) return;
     voice.stop();
-    ws.sendBargeIn();
+    ws.sendBargeIn(true);
     try {
       const detail = await fetchSessionDetail(sessionId);
       setActiveSessionId(sessionId);
@@ -500,10 +509,14 @@ export function App() {
 
           <DocumentViewerDrawer
             document={viewerDoc}
+            missingDocRef={viewerMissingRef}
             pageNumber={viewerPage}
             searchQuery={viewerSearch}
             onPageChange={setViewerPage}
-            onClose={() => setViewerDoc(null)}
+            onClose={() => {
+              setViewerDoc(null);
+              setViewerMissingRef(null);
+            }}
           />
         </div>
       </MotionConfig>

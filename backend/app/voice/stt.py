@@ -46,6 +46,7 @@ _WHISPER_INITIAL_PROMPT: dict[str, str] = {
 
 _WHISPER_PHANTOM_PHRASES = frozenset({
     "thank you",
+    "thank you so much",
     "thanks",
     "thanks for watching",
     "thank you for watching",
@@ -54,6 +55,9 @@ _WHISPER_PHANTOM_PHRASES = frozenset({
     "bye",
     "bye bye",
     "goodbye",
+    "okay",
+    "ok",
+    "subscribe",
     "subtitles by",
     "amara org",
     "music",
@@ -149,11 +153,19 @@ def _decode_audio_mono_16k(audio_bytes: bytes) -> np.ndarray:
 
 
 def _collect_segments_text(segments: Any) -> str:
-    return " ".join(
-        seg.text.strip()
-        for seg in segments
-        if getattr(seg, "text", None) and seg.text.strip()
-    ).strip()
+    kept: list[str] = []
+    for seg in segments:
+        txt = getattr(seg, "text", None)
+        if not txt or not txt.strip():
+            continue
+        no_speech = getattr(seg, "no_speech_prob", 0.0)
+        try:
+            if no_speech is not None and float(no_speech) > 0.6:
+                continue
+        except (TypeError, ValueError):
+            pass
+        kept.append(txt.strip())
+    return " ".join(kept).strip()
 
 
 class STTService:
@@ -305,23 +317,43 @@ class STTService:
             )
 
         initial_prompt = _WHISPER_INITIAL_PROMPT.get(whisper_lang) if whisper_lang else None
-        segments, info = model.transcribe(
-            audio_np,
-            language=whisper_lang,
-            vad_filter=True,
-            beam_size=1,
-            initial_prompt=initial_prompt,
-        )
-        text = _collect_segments_text(segments)
-        if not text and rms >= 0.006:
-            # Retry once without aggressive Silero VAD trimming only when real vocal energy exists
-            segments_novad, info_novad = model.transcribe(
+        try:
+            segments, info = model.transcribe(
                 audio_np,
                 language=whisper_lang,
-                vad_filter=False,
+                vad_filter=True,
+                beam_size=1,
+                condition_on_previous_text=False,
+                initial_prompt=initial_prompt,
+            )
+        except TypeError:
+            segments, info = model.transcribe(
+                audio_np,
+                language=whisper_lang,
+                vad_filter=True,
                 beam_size=1,
                 initial_prompt=initial_prompt,
             )
+        text = _collect_segments_text(segments)
+        if not text and rms >= 0.006:
+            # Retry once without aggressive Silero VAD trimming only when real vocal energy exists
+            try:
+                segments_novad, info_novad = model.transcribe(
+                    audio_np,
+                    language=whisper_lang,
+                    vad_filter=False,
+                    beam_size=1,
+                    condition_on_previous_text=False,
+                    initial_prompt=initial_prompt,
+                )
+            except TypeError:
+                segments_novad, info_novad = model.transcribe(
+                    audio_np,
+                    language=whisper_lang,
+                    vad_filter=False,
+                    beam_size=1,
+                    initial_prompt=initial_prompt,
+                )
             text = _collect_segments_text(segments_novad)
             info = info_novad
 

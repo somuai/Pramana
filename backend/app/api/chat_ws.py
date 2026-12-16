@@ -305,8 +305,16 @@ async def chat_websocket(websocket: WebSocket) -> None:
                 continue
 
             msg_type = payload.get("type")
+            if msg_type == "ping":
+                await send_frame({"type": "pong", "ts": payload.get("ts")})
+                continue
+
             if msg_type == "barge_in":
                 await cancel_active_tts()
+                if payload.get("cancel_stream") and active_turn_task is not None and not active_turn_task.done():
+                    active_turn_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await active_turn_task
                 continue
 
             if msg_type not in ("query", "audio_query"):
