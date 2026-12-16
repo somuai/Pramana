@@ -482,61 +482,81 @@ class MockProvider(BaseLLMProvider):
         prose_text = " ".join(prose_sentences)
         title = top_sources[0]["section"]
 
-        blocks_refs: list[str] = []
-        extra_lines: list[str] = []
+        root_children = ["header", "summary"]
+        extra_lines: list[str] = [
+            f"header = CardHeader({json.dumps(title, ensure_ascii=False)}, null)",
+            f"summary = MarkDownRenderer({json.dumps(prose_text, ensure_ascii=False)})",
+        ]
 
         if any(w in q_lower for w in ("compare", "versus", "vs", "difference", "तुलना", "পার্থক্য")):
-            cols = ["Document", "Page", "Key Policy Specification"]
-            rows = [
-                [
-                    s["doc_name"],
-                    f"p. {s['page']}",
-                    f"{s['content'].splitlines()[0][:140]} [{s['doc_name']}, p. {s['page']}]",
-                ]
-                for s in top_sources
-            ]
-            blocks_refs.append("cmp_tbl")
-            extra_lines.append(
-                f"cmp_tbl = ComparisonTable({json.dumps(title, ensure_ascii=False)}, "
-                f"{json.dumps(cols, ensure_ascii=False)}, {json.dumps(rows, ensure_ascii=False)})"
-            )
+            col_docs = [s["doc_name"] for s in top_sources]
+            col_pages = [f"p. {s['page']}" for s in top_sources]
+            col_specs = [s["content"].splitlines()[0][:140] for s in top_sources]
+            root_children.append("details_tabs")
+            extra_lines.extend([
+                'details_tabs = Tabs([tab_cmp, tab_notes])',
+                'tab_cmp = TabItem("comparison", "Comparison", [cmp_tbl])',
+                (
+                    "cmp_tbl = Table(["
+                    f"Col(\"Document\", {json.dumps(col_docs, ensure_ascii=False)}), "
+                    f"Col(\"Page\", {json.dumps(col_pages, ensure_ascii=False)}), "
+                    f"Col(\"Specification\", {json.dumps(col_specs, ensure_ascii=False)})"
+                    "])"
+                ),
+                (
+                    f'tab_notes = TabItem("findings", "Key Differences", '
+                    f'[MarkDownRenderer({json.dumps(prose_text, ensure_ascii=False)})])'
+                ),
+            ])
         elif any(w in q_lower for w in ("steps", "checklist", "procedure", "how", "कैसे", "প্রক্রিয়া", "কীভাবে")):
-            items = [
-                {
-                    "step": f"{s['section']}: {s['content'].splitlines()[0][:120]}",
-                    "owner": "Policy Owner",
-                    "citation": f"[{s['doc_name']}, p. {s['page']}]",
-                }
-                for s in top_sources
-            ]
-            blocks_refs.append("chk_list")
-            extra_lines.append(
-                f"chk_list = PolicyChecklist({json.dumps(title, ensure_ascii=False)}, "
-                f"{json.dumps(items, ensure_ascii=False)})"
-            )
+            step_refs: list[str] = []
+            for idx, s in enumerate(top_sources, start=1):
+                step_id = f"step_{idx}"
+                step_refs.append(step_id)
+                step_title = s["section"][:60]
+                step_detail = f"{s['content'].splitlines()[0][:120]} [{s['doc_name']}, p. {s['page']}]"
+                extra_lines.append(
+                    f"{step_id} = StepsItem({json.dumps(step_title, ensure_ascii=False)}, "
+                    f"{json.dumps(step_detail, ensure_ascii=False)})"
+                )
+            root_children.append("proc_steps")
+            extra_lines.append(f"proc_steps = Steps([{', '.join(step_refs)}])")
         else:
             metrics = []
             for s in top_sources:
                 for m in _METRIC_RE.findall(s["content"])[:2]:
                     metrics.append(
-                        {
-                            "label": s["section"][:36],
-                            "value": m,
-                            "unit": f"[{s['doc_name']}, p. {s['page']}]",
-                            "status": "ok",
-                        }
+                        (s["section"][:32], m, f"p. {s['page']}")
                     )
-            if metrics:
-                blocks_refs.append("m_grid")
-                extra_lines.append(
-                    f"m_grid = MetricGrid({json.dumps(metrics[:4], ensure_ascii=False)})"
-                )
+            if len(metrics) >= 2:
+                kpi_refs: list[str] = []
+                for idx, (m_label, m_val, m_sub) in enumerate(metrics[:3], start=1):
+                    kid = f"kpi_{idx}"
+                    kpi_refs.append(kid)
+                    extra_lines.append(
+                        f"{kid} = SnippetCardItem(\"m{idx}\", "
+                        f"IconText(Icon(\"gauge\", \"arrows\"), \"neutral\", \"m\", {json.dumps(m_label, ensure_ascii=False)}, {json.dumps(m_sub, ensure_ascii=False)}, false, \"horizontal\"), "
+                        f"BoldText(\"number\", {json.dumps(m_val, ensure_ascii=False)}))"
+                    )
+                if len(kpi_refs) >= 2:
+                    root_children.append("kpis")
+                    extra_lines.append(f"kpis = SnippetCardBlock([{', '.join(kpi_refs)}])")
 
-        blocks_expr = f"[{', '.join(blocks_refs)}]" if blocks_refs else "null"
-        root_line = (
-            f"root = AnswerProse({json.dumps(title, ensure_ascii=False)}, "
-            f"{json.dumps(prose_text, ensure_ascii=False)}, {blocks_expr})"
+        primary_doc = top_sources[0]
+        primary_doc_name = primary_doc["doc_name"]
+        fu_text = f"Summarize more details from {primary_doc_name}"
+        root_children.extend(["inspect_btn", "followups"])
+        extra_lines.append(
+            f"inspect_btn = Button(\"Inspect Source p. {primary_doc['page']}\", "
+            f"@OpenSource({json.dumps(primary_doc_name, ensure_ascii=False)}, {primary_doc['page']}), "
+            "\"secondary\")"
         )
+        extra_lines.append("followups = FollowUpBlock([fu1])")
+        extra_lines.append(
+            f"fu1 = FollowUpItem({json.dumps(fu_text, ensure_ascii=False)})"
+        )
+
+        root_line = f"root = Stack([{', '.join(root_children)}])"
         return "\n".join([root_line, *extra_lines])
 
     async def stream_openui(
@@ -654,11 +674,9 @@ def select_llm_provider(
     has_bedrock = "bedrock" in reg
     has_gemini = "gemini" in reg
 
-    if has_bedrock and has_gemini:
-        if lang in ("hi", "bn"):
-            return reg["gemini"], "auto_indic_gemini"
-        if extract_comparative_markers(query) or "table" in query.lower():
-            return reg["gemini"], "auto_comparison_gemini"
+    if has_bedrock:
+        # Keep Auto mode consistently on Amazon Nova 2 Lite (Bedrock) to avoid slow cross-provider hops;
+        # Gemini 3.5 Flash-Lite remains available for explicit user selection and automatic failover.
         if _ENTERPRISE_COMPLIANCE_RE.search(query) or context_chars >= 3500:
             return reg["bedrock"], "auto_enterprise_bedrock"
         return reg["bedrock"], "auto_default_bedrock"

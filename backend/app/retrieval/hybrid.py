@@ -36,6 +36,60 @@ _WITHDRAWN_MOVED_RE = re.compile(
 )
 _MAPPING_STUB_RE = re.compile(r"\bW:\s*(?:Moved to|Incorporated into)\b", re.IGNORECASE)
 
+_UI_PREFIX_PHRASES_RE = re.compile(
+    r"^\s*(?:build|create|generate|make|show|give\s+me|present|prepare)\s+"
+    r"(?:an?\s+|the\s+)?(?:executive\s+|interactive\s+|structured\s+|detailed\s+|comprehensive\s+)?"
+    r"(?:breakdown|dashboard|summary|overview|report|table|chart|comparison|visualization|view)\s+"
+    r"(?:of|for|about|on|comparing)\s+(?:our\s+|the\s+)?",
+    re.IGNORECASE,
+)
+_UI_FORMAT_CLAUSES_RE = re.compile(
+    r"\b(?:in\s+(?:an?\s+)?(?:structured|interactive|executive|tabular|visual)\s+"
+    r"(?:compliance\s+|dashboard\s+|comparison\s+)?(?:view|layout|dashboard|format|report)"
+    r"(?:\s+with\s+(?:tabs?|charts?|cards?|tables?|filters?|sections?|accordions?)\s*(?:for\s+)?)?"
+    r"|with\s+(?:interactive\s+)?(?:tabs?|charts?|cards?|kpi\s+cards?|tables?|filters?|follow[- ]?ups?)\s+(?:for\s+)?)\b",
+    re.IGNORECASE,
+)
+_RETRIEVAL_STOPWORDS = frozenset({
+    "a", "an", "the", "of", "in", "on", "at", "to", "for", "and", "or", "is", "are",
+    "was", "were", "be", "been", "with", "by", "from", "as", "into", "about", "our",
+    "all", "your", "my", "their", "its", "this", "that", "these", "those", "what",
+    "which", "who", "whom", "how", "where", "when", "why", "do", "does", "did", "can",
+    "could", "should", "would", "across", "both", "compare", "versus", "vs", "key",
+    "requirements", "differences", "view", "tabs", "dashboard", "breakdown",
+    "ka", "ke", "ki", "ko", "me", "mein", "se", "hai", "hain", "ho", "aur", "kya",
+    "এবং", "ও", "এর", "কী", "কি", "করে", "হয়",
+})
+
+
+def strip_ui_phrasing_for_retrieval(query: str) -> str:
+    """Strip presentation/layout boilerplate (charts, tabs, executive view) before retrieval/rerank."""
+    nfc = unicodedata.normalize("NFC", query).strip()
+    stripped = _UI_PREFIX_PHRASES_RE.sub("", nfc)
+    stripped = _UI_FORMAT_CLAUSES_RE.sub(" ", stripped)
+    stripped = re.sub(r"\s+", " ", stripped).strip(" ,.;:-")
+    # Guard: only adopt stripped form if >= 3 substantive content chars/tokens remain
+    words = re.findall(r"[\w\u0900-\u097F\u0980-\u09FF]{2,}", stripped)
+    return stripped if len(words) >= 3 else nfc
+
+
+def build_or_tsquery_expr(query: str) -> str:
+    """Build safe PostgreSQL 'simple' OR tsquery string for multi-term lexical overlap."""
+    nfc = unicodedata.normalize("NFC", query).lower()
+    tokens = re.findall(r"[\w\u0900-\u097F\u0980-\u09FF]+", nfc)
+    selected: list[str] = []
+    seen: set[str] = set()
+    for tok in tokens:
+        if len(tok) < 2 or tok in _RETRIEVAL_STOPWORDS or tok in seen:
+            continue
+        if not re.fullmatch(r"[\w\u0900-\u097F\u0980-\u09FF]+", tok):
+            continue
+        seen.add(tok)
+        selected.append(tok)
+        if len(selected) >= 14:
+            break
+    return " | ".join(selected)
+
 
 def parse_enhancement_needles(needles: list[str]) -> list[tuple[str, str, str]]:
     """Return list of (full_code, base_code, enh_num) for control enhancement codes like SC-7(5)."""
@@ -219,11 +273,13 @@ async def _lexical_search(
 
             family_sub_patterns = sorted({p for pats in family_map.values() for p in pats})
 
+            or_tsq_expr = build_or_tsquery_expr(clean_q)
             rows = await conn.fetch(
                 """
                 WITH q AS (
                     SELECT plainto_tsquery('simple', $1) AS tsq_plain,
                            websearch_to_tsquery('simple', $1) AS tsq_web,
+                           CASE WHEN $7::text <> '' THEN to_tsquery('simple', $7) ELSE NULL::tsquery END AS tsq_or,
                            $1::text AS raw_q,
                            $5::text[] AS needle_patterns,
                            $6::text[] AS family_enh_patterns
@@ -235,6 +291,10 @@ async def _lexical_search(
                                ts_rank_cd(c.tsv, q.tsq_plain),
                                ts_rank_cd(c.tsv, q.tsq_web)
                            ) * 2.0
+                           + CASE
+                               WHEN q.tsq_or IS NOT NULL THEN ts_rank(c.tsv, q.tsq_or) * 2.5
+                               ELSE 0.0
+                             END
                            + GREATEST(
                                word_similarity(q.raw_q, c.content),
                                word_similarity(q.raw_q, coalesce(c.section_title, ''))
@@ -258,6 +318,7 @@ async def _lexical_search(
                 WHERE (
                     c.tsv @@ q.tsq_plain
                     OR c.tsv @@ q.tsq_web
+                    OR (q.tsq_or IS NOT NULL AND c.tsv @@ q.tsq_or)
                     OR q.raw_q <% c.content
                     OR c.content % q.raw_q
                     OR (cardinality(q.needle_patterns) > 0 AND (
@@ -282,6 +343,7 @@ async def _lexical_search(
                 limit,
                 ilike_patterns,
                 family_sub_patterns,
+                or_tsq_expr,
             )
     return [dict(r) for r in rows], family_map
 
@@ -482,12 +544,13 @@ async def attach_sibling_context(
     pool: asyncpg.Pool,
     top_chunks: list[RetrievedChunk],
 ) -> None:
-    """Small-to-big context expansion: attach adjacent chunk_index +/- 1 from same (doc, page)."""
+    """Small-to-big context expansion: attach compact adjacent chunk snippets on top-2 chunks."""
     if not top_chunks:
         return
 
-    doc_ids = list({uuid.UUID(c.document_id) for c in top_chunks})
-    pages = list({c.page_number for c in top_chunks})
+    candidates = top_chunks[:2]
+    doc_ids = list({uuid.UUID(c.document_id) for c in candidates})
+    pages = list({c.page_number for c in candidates})
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             """
@@ -508,18 +571,18 @@ async def attach_sibling_context(
         )
         for r in rows
     }
-    for chunk in top_chunks:
+    for chunk in candidates:
         neighbors: list[str] = []
         prev_pair = lookup.get((chunk.document_id, chunk.page_number, chunk.chunk_index - 1))
         next_pair = lookup.get((chunk.document_id, chunk.page_number, chunk.chunk_index + 1))
         if prev_pair:
             prev_sec, prev_txt = prev_pair
             sec_tag = f" | {prev_sec}" if prev_sec else ""
-            neighbors.append(f"[Previous excerpt on p. {chunk.page_number}{sec_tag}]\n{prev_txt[:600]}")
+            neighbors.append(f"[Previous excerpt on p. {chunk.page_number}{sec_tag}]\n{prev_txt[:280]}")
         if next_pair:
             next_sec, next_txt = next_pair
             sec_tag = f" | {next_sec}" if next_sec else ""
-            neighbors.append(f"[Following excerpt on p. {chunk.page_number}{sec_tag}]\n{next_txt[:650]}")
+            neighbors.append(f"[Following excerpt on p. {chunk.page_number}{sec_tag}]\n{next_txt[:320]}")
         if neighbors:
             chunk.sibling_context = "\n".join(neighbors)
 
@@ -538,14 +601,15 @@ async def hybrid_retrieve(
 ) -> RetrievalResult:
     """Execute hybrid retrieval + needle-aware RRF + cross-encoder reranking + sibling expansion."""
     nfc_query = unicodedata.normalize("NFC", query).strip()
+    retrieval_query = strip_ui_phrasing_for_retrieval(nfc_query)
     use_batcher = pipeline_mode == "optimized"
-    needles = extract_needle_tokens(nfc_query)
-    lexical_weight = 1.6 if needles else 1.0
+    needles = extract_needle_tokens(retrieval_query)
+    lexical_weight = 1.6 if needles else 1.15
 
     t_ret_start = time.perf_counter()
     if precomputed_embedding is None:
         query_vec, e_batch, e_wait = await embedder.embed_query_with_stats(
-            nfc_query, use_batcher=use_batcher
+            retrieval_query, use_batcher=use_batcher
         )
     else:
         query_vec, e_batch, e_wait = precomputed_embedding, embed_batch_size, embed_wait_ms
@@ -562,7 +626,7 @@ async def hybrid_retrieve(
             ),
             _lexical_search(
                 pool,
-                nfc_query,
+                retrieval_query,
                 language=language_filter,
                 document_ids=document_ids,
                 limit=search_limit,
@@ -579,17 +643,17 @@ async def hybrid_retrieve(
         )
         lexical_rows, family_map = await _lexical_search(
             pool,
-            nfc_query,
+            retrieval_query,
             language=language_filter,
             document_ids=document_ids,
             limit=search_limit,
             needle_tokens=needles,
         )
 
-    # Keep fast 10-pair cap for standard queries in optimized mode; widen to 20 only for multi-code/enhancement lookups
+    # Widen shortlist slightly so lexical GIN hits aren't starved by large 500-1000p PDFs
     needs_wide_cap = len(needles) >= 2 or bool(parse_enhancement_needles(needles))
     if pipeline_mode == "optimized":
-        rerank_cap = 20 if needs_wide_cap else 10
+        rerank_cap = 20 if needs_wide_cap else 14
     else:
         rerank_cap = 25 if needs_wide_cap else 20
     fused = reciprocal_rank_fusion(
@@ -618,7 +682,7 @@ async def hybrid_retrieve(
             rerank_texts.append(text_for_ce)
 
         scores, r_batch, r_wait = await reranker.score_with_stats(
-            nfc_query,
+            retrieval_query,
             rerank_texts,
             use_batcher=use_batcher,
         )

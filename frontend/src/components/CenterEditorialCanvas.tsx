@@ -24,6 +24,8 @@ import {
 import { formatDocTitle } from "@/lib/formatDocTitle";
 import { cn } from "@/lib/utils";
 import { CitationProvider } from "@/openui/citationContext";
+import { parsePramanaCiteHref } from "@/openui/citationEnhancer";
+import { adaptLegacyOpenUIIfNeeded } from "@/openui/legacyAdapter";
 import { pramanaLibrary } from "@/openui/library";
 import type { WsConnectionStatus } from "@/hooks/useChatWebSocket";
 import type {
@@ -431,9 +433,24 @@ export function CenterEditorialCanvas({
                     </div>
                   )}
 
-                  {/* Direct Streamed OpenUI Output directly on #FFFFFF paper */}
+                  {/* Direct Streamed OpenUI 1.0 Output directly on #FFFFFF paper */}
                   {turn.openuiText ? (
-                    <div className="min-w-0 w-full overflow-hidden pt-1">
+                    <div
+                      className="pramana-openui-canvas min-w-0 w-full overflow-visible pt-1"
+                      onClickCapture={(e) => {
+                        const anchor = (e.target as HTMLElement | null)?.closest(
+                          "a",
+                        );
+                        const cite = parsePramanaCiteHref(
+                          anchor?.getAttribute("href"),
+                        );
+                        if (cite) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          onCitationClick(turn.id, cite.docName, cite.pageNumber);
+                        }
+                      }}
+                    >
                       <CitationProvider
                         citations={turn.citations}
                         activeChunkId={isSelected ? activeChunkId : null}
@@ -443,9 +460,39 @@ export function CenterEditorialCanvas({
                       >
                         <OpenUIRenderBoundary fallbackText={turn.openuiText}>
                           <Renderer
-                            response={turn.openuiText}
+                            response={adaptLegacyOpenUIIfNeeded(turn.openuiText)}
                             library={pramanaLibrary}
                             isStreaming={turn.isStreaming}
+                            onAction={(event) => {
+                              if (event.type === "OpenSource") {
+                                const docName = String(
+                                  event.params?.docName ?? "",
+                                ).trim();
+                                const pageNum = Number(
+                                  event.params?.page ?? 1,
+                                );
+                                if (docName) {
+                                  onCitationClick(
+                                    turn.id,
+                                    docName,
+                                    Number.isFinite(pageNum) && pageNum > 0
+                                      ? pageNum
+                                      : 1,
+                                  );
+                                }
+                                return;
+                              }
+                              if (event.type === "continue_conversation") {
+                                const msg = String(
+                                  event.humanFriendlyMessage ||
+                                    event.params?.message ||
+                                    "",
+                                ).trim();
+                                if (msg) {
+                                  onSendQuery(msg);
+                                }
+                              }
+                            }}
                           />
                         </OpenUIRenderBoundary>
                       </CitationProvider>

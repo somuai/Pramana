@@ -42,7 +42,7 @@ function createSessionUuid(): string {
 
 const pramanaLightTheme = createTheme({
   background: "#FFFFFF",
-  foreground: "#18181B",
+  foreground: "#FFFFFF",
   sunk: "#F7F6F3",
   elevated: "#FAF9F7",
   borderDefault: "#E6E4DF",
@@ -53,6 +53,19 @@ const pramanaLightTheme = createTheme({
   interactiveAccentDefault: "#1D4ED8",
   interactiveAccentHover: "#1E40AF",
   textBrand: "#1D4ED8",
+  fontBody: '"Plus Jakarta Sans", "Inter", sans-serif',
+  fontHeading: '"Plus Jakarta Sans", "Inter", sans-serif',
+  fontLabel: '"Plus Jakarta Sans", "Inter", sans-serif',
+  fontNumbers: '"Inter", "Plus Jakarta Sans", sans-serif',
+  fontCode: '"JetBrains Mono", monospace',
+  defaultChartPalette: [
+    "#1D4ED8",
+    "#0F766E",
+    "#B45309",
+    "#4338CA",
+    "#57534E",
+    "#0369A1",
+  ],
 });
 
 export function App() {

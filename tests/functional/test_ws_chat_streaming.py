@@ -69,9 +69,9 @@ async def test_ws_chat_full_streaming_frame_sequence() -> None:
     assert first_citations < done_idx
     assert first_ui_delta < done_idx
 
-    # Verify OpenUI deltas form AnswerProse root
+    # Verify OpenUI deltas form OpenUI 1.0 Stack root
     ui_text = "".join(f.get("delta", "") for f in frames if f.get("type") == "ui_delta")
-    assert "AnswerProse(" in ui_text
+    assert "Stack(" in ui_text
 
     # Verify audio chunks are sequential, valid base64, and never speak OpenUI DSL or citations
     audio_frames = [f for f in frames if f.get("type") == "audio_chunk"]
@@ -80,7 +80,8 @@ async def test_ws_chat_full_streaming_frame_sequence() -> None:
         assert len(base64.b64decode(af["data_b64"])) > 0
         assert af.get("mime_type")
         clause = af.get("clause_text", "")
-        assert "AnswerProse" not in clause
+        assert "MarkDownRenderer" not in clause
+        assert "CardHeader" not in clause
         assert "root =" not in clause
         assert "p. 1" not in clause
 

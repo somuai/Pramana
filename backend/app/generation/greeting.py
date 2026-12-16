@@ -176,13 +176,45 @@ def is_pure_greeting(query: str) -> bool:
 
 
 def build_greeting_openui(lang: str) -> tuple[str, str]:
-    """Build an editorial AnswerProse + MetricGrid capability card at $0.00 cost."""
+    """Build an editorial OpenUI 1.0 Stack capability card at $0.00 cost."""
     copy = _GREETING_COPY.get(lang, _GREETING_COPY["en"])
-    openui = (
-        f"root = AnswerProse("
-        f"{json.dumps(copy['title'], ensure_ascii=False)}, "
-        f"{json.dumps(copy['prose'], ensure_ascii=False)}, "
-        "[intro_metrics])\n"
-        f"intro_metrics = MetricGrid({json.dumps(copy['metrics'], ensure_ascii=False)})"
-    )
-    return openui, copy["tts"]
+    metrics = copy["metrics"]
+    m0 = metrics[0]
+    m1 = metrics[1]
+    followups_by_lang = {
+        "en": [
+            "Build an executive breakdown of our API rate limits, burst quotas, and monthly uptime SLAs across all tiers.",
+            "Compare NIST controls SC-7(4) and SC-7(5) in a structured compliance view.",
+        ],
+        "hi": [
+            "कर्मचारी अवकाश और यात्रा व्यय नीति के प्रमुख नियम क्या हैं?",
+            "डेटा गोपनीयता एवं सुरक्षा मानक के अंतर्गत एन्क्रिप्शन और ऑडिट नियम क्या हैं?",
+        ],
+        "bn": [
+            "তথ্য নিরাপত্তা ও অ্যাক্সেস নীতি অনুযায়ী মূল নিয়মাবলী কী কী?",
+            "ক্লাউড ব্যয় ও ভেন্ডর নির্দেশিকার বাজেট সীমা কত?",
+        ],
+    }
+    fu_list = followups_by_lang.get(lang, followups_by_lang["en"])
+
+    lines = [
+        "root = Stack([intro_card, followups])",
+        "intro_card = Card([hdr, body, caps])",
+        f"hdr = CardHeader({json.dumps(copy['title'], ensure_ascii=False)}, null)",
+        f"body = MarkDownRenderer({json.dumps(copy['prose'], ensure_ascii=False)})",
+        "caps = SnippetCardBlock([cap1, cap2])",
+        (
+            f"cap1 = SnippetCardItem(\"lang\", "
+            f"IconText(Icon(\"languages\", \"text\"), \"neutral\", \"m\", {json.dumps(m0['label'], ensure_ascii=False)}, {json.dumps(m0['unit'], ensure_ascii=False)}, false, \"horizontal\"), "
+            f"BoldText(\"text\", {json.dumps(m0['value'], ensure_ascii=False)}))"
+        ),
+        (
+            f"cap2 = SnippetCardItem(\"grounding\", "
+            f"IconText(Icon(\"shield-check\", \"security\"), \"neutral\", \"m\", {json.dumps(m1['label'], ensure_ascii=False)}, {json.dumps(m1['unit'], ensure_ascii=False)}, false, \"horizontal\"), "
+            f"BoldText(\"text\", {json.dumps(m1['value'], ensure_ascii=False)}))"
+        ),
+        "followups = FollowUpBlock([fu1, fu2])",
+        f"fu1 = FollowUpItem({json.dumps(fu_list[0], ensure_ascii=False)})",
+        f"fu2 = FollowUpItem({json.dumps(fu_list[1], ensure_ascii=False)})",
+    ]
+    return "\n".join(lines), copy["tts"]

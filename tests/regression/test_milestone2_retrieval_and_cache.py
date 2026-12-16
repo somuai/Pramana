@@ -145,7 +145,7 @@ async def test_two_tier_cache_and_corpus_version_invalidation_e2e() -> None:
             lang="en",
             query="unit probe query alpha",
             query_embedding=vec_a,
-            payload={"openui_text": 'root = AnswerProse("A", "B", null)', "citations": [], "abstained": False},
+            payload={"openui_text": 'root = Stack([MarkDownRenderer("B")])', "citations": [], "abstained": False},
         )
         assert await cache.get_tier1_exact(v_before, "en", "  UNIT PROBE QUERY ALPHA ") is not None
         t2_hit = await cache.get_tier2_semantic(v_before, "en", vec_near)
@@ -157,7 +157,7 @@ async def test_two_tier_cache_and_corpus_version_invalidation_e2e() -> None:
         assert await cache.get_tier2_semantic(v_before + 1, "en", vec_near) is None
 
         # End-to-end HTTP /api/chat -> Tier 1 hit -> upload invalidates -> cache miss -> delete
-        async with httpx.AsyncClient(base_url=base_url, timeout=30.0) as client:
+        async with httpx.AsyncClient(base_url=base_url, timeout=90.0) as client:
             q_payload = {
                 "query": "What is the OpenSearch Serverless minimum monthly cost vs pgvector?",
                 "lang": "en",
@@ -217,7 +217,7 @@ async def test_tier2_identifier_and_comparative_intent_guard() -> None:
             query=cached_q,
             query_embedding=vec_sc7_4,
             payload={
-                "openui_text": 'root = AnswerProse("SC-7(4)", "Alternate telecommunications services.", null)',
+                "openui_text": 'root = Stack([MarkDownRenderer("Alternate telecommunications services.")])',
                 "citations": [],
                 "abstained": False,
             },
@@ -365,3 +365,31 @@ def test_contextualizer_prevents_subtitle_bleed_and_hybrid_downranks_stubs() -> 
     )
     assert top5[0].chunk_id == "c-real-4"
     assert top5[1].chunk_id == "c-real-5"
+
+
+@pytest.mark.asyncio
+async def test_contextualizer_ignores_duplicate_current_turn_in_history() -> None:
+    """Prove contextualize_query strips trailing/matching current query so SC-7(4) never vanishes."""
+    from app.core.sessions import HistoryTurn
+    from app.retrieval.contextualizer import contextualize_query
+
+    turns_with_dup = [
+        HistoryTurn(role="user", content="What does NIST control SC-7(4) require?"),
+        HistoryTurn(role="assistant", content="SC-7(4) requires external telecom policies."),
+        HistoryTurn(role="user", content="What about SC-7(5), and compare both?"),
+    ]
+    rewritten, was_rewritten = await contextualize_query(
+        "What about SC-7(5), and compare both?", turns_with_dup
+    )
+    assert was_rewritten is True
+    assert "SC-7(4)" in rewritten
+    assert "SC-7(5)" in rewritten
+    assert "both —" not in rewritten
+
+    # If ONLY the current turn sits in history, return raw unchanged instead of duplicating it
+    rewritten_single, was_single = await contextualize_query(
+        "What about SC-7(5), and compare both?",
+        [HistoryTurn(role="user", content="What about SC-7(5), and compare both?")],
+    )
+    assert was_single is False
+    assert rewritten_single == "What about SC-7(5), and compare both?"

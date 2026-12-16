@@ -44,6 +44,159 @@
   }
 }
 
+/* Align OpenUI 1.0 light-mode design tokens with Pramana Warm Paper & Ink (DESIGN.md) */
+:root,
+:root[data-openui-theme="light"] {
+  --openui-background: #ffffff;
+  --openui-foreground: #ffffff;
+  --openui-popover-background: #ffffff;
+  --openui-sunk-light: #faf9f7;
+  --openui-sunk: #f7f6f3;
+  --openui-sunk-deep: #efede8;
+  --openui-elevated-light: #faf9f7;
+  --openui-elevated: #ffffff;
+  --openui-border-default: #e6e4df;
+  --openui-border-interactive: #d6d3cc;
+  --openui-border-interactive-emphasis: #a8a29e;
+  --openui-border-interactive-selected: #1d4ed8;
+  --openui-text-neutral-primary: #18181b;
+  --openui-text-neutral-secondary: #52525b;
+  --openui-text-neutral-tertiary: #78716c;
+  --openui-text-brand: #1d4ed8;
+  --openui-interactive-accent-default: #1d4ed8;
+  --openui-interactive-accent-hover: #1e40af;
+  --openui-interactive-accent-pressed: #1e3a8a;
+  --openui-font-body: var(--font-sans);
+  --openui-font-heading: var(--font-sans);
+  --openui-font-label: var(--font-sans);
+  --openui-font-numbers: var(--font-ui);
+  --openui-font-code: var(--font-mono);
+  --openui-shadow-s: none;
+  --openui-shadow-m: 0 2px 8px rgba(24, 24, 27, 0.04);
+}
+
+.pramana-openui-canvas .openui-card {
+  background-color: #ffffff;
+  border: 1px solid #e6e4df;
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+/* Prevent KPI cards (SnippetCardItem / IconText / BoldText) from truncating mid-word */
+.pramana-openui-canvas .openui-small-card-block__row {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.pramana-openui-canvas .openui-value-card {
+  align-items: flex-start;
+  background-color: #faf9f7;
+  border: 1px solid #e6e4df;
+  border-radius: 12px;
+  padding: 12px 14px;
+  transition: border-color 160ms ease, background-color 160ms ease;
+}
+
+.pramana-openui-canvas .openui-value-card:hover {
+  border-color: #d6d3cc;
+  background-color: #ffffff;
+}
+
+.pramana-openui-canvas .openui-value-card__lhs,
+.pramana-openui-canvas .openui-value-card__lhs .openui-icon-text,
+.pramana-openui-canvas .openui-value-card__lhs .openui-text-block,
+.pramana-openui-canvas .openui-value-card__rhs,
+.pramana-openui-canvas .openui-value-card__rhs-content,
+.pramana-openui-canvas .openui-value-card__rhs .openui-text-block {
+  overflow: visible;
+}
+
+.pramana-openui-canvas .openui-value-card__lhs .openui-text-block__primary,
+.pramana-openui-canvas .openui-value-card__lhs .openui-text-block__secondary,
+.pramana-openui-canvas .openui-value-card__rhs .openui-text-block__primary,
+.pramana-openui-canvas .openui-value-card__rhs .openui-text-block__secondary {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  line-height: 1.38;
+}
+
+.pramana-openui-canvas .openui-value-card__rhs {
+  flex-shrink: 0;
+  max-width: 50%;
+}
+
+/* Keep Table inside reading column: nowrap Col 1 IDs, clean word-wrap on columns 2+ */
+.pramana-openui-canvas .openui-table-container {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid #e6e4df;
+  border-radius: 12px;
+  background-color: #ffffff;
+}
+
+.pramana-openui-canvas .openui-table {
+  width: 100%;
+  table-layout: auto;
+}
+
+.pramana-openui-canvas .openui-table-head {
+  background-color: #faf9f7;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #52525b;
+  white-space: nowrap;
+}
+
+.pramana-openui-canvas .openui-table-cell {
+  padding: 10px 14px;
+  font-size: 13.5px;
+  line-height: 1.5;
+  vertical-align: top;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.pramana-openui-canvas .openui-table th:first-child,
+.pramana-openui-canvas .openui-table td:first-child {
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.pramana-openui-canvas .openui-tabs-container {
+  border-color: #e6e4df;
+}
+
+.pramana-openui-canvas .openui-markdown-renderer {
+  font-size: 15px;
+  line-height: 1.66;
+  color: #18181b;
+}
+
+.pramana-openui-canvas a[href^="#pramana-cite/"] {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 2px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background-color: #eff6ff;
+  color: #1d4ed8 !important;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-decoration: none !important;
+  vertical-align: baseline;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.pramana-openui-canvas a[href^="#pramana-cite/"]:hover {
+  background-color: #dbeafe;
+  color: #1e40af !important;
+}
+
 .font-editorial {
   font-family: var(--font-serif);
   font-optical-sizing: auto;

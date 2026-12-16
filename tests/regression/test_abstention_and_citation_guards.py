@@ -10,7 +10,7 @@ import pytest
 
 from app.generation.abstention import build_abstention_openui, should_abstain_pre_llm
 from app.generation.llm_gateway import LLMDelta
-from app.generation.openui_stream import OpenUIStreamProcessor
+from app.generation.openui_stream import CitationVerifier, OpenUIStreamProcessor
 from app.retrieval.hybrid import RetrievedChunk
 
 
@@ -56,7 +56,7 @@ async def test_stage1_abstention_threshold_and_zero_cost_e2e() -> None:
         assert tel["tokens_in"] == 0
         assert tel["tokens_out"] == 0
         assert tel["estimated_usd"] == 0.0
-        assert data["openui"].startswith("root = AnswerProse(null, null, [callout])")
+        assert data["openui"].startswith("root = Stack([callout])")
         assert "AbstentionCallout(" in data["openui"]
 
 
@@ -68,13 +68,14 @@ async def test_stage2_fabricated_citation_stripping_and_split_delta_guard() -> N
     async def _on_delta(d: str) -> None:
         deltas.append(d)
 
-    # Include valid citation, wrong-page citation, fabricated doc citation, and block citation
+    # Include valid citation, wrong-page citation, fabricated doc citation, and callout citation
     payload = (
-        'root = AnswerProse("Security", '
+        'root = Stack([body, cal])\n'
+        'body = MarkDownRenderer('
         '"MFA is mandatory [01_infosec_access_control_policy.pdf, p. 1]. '
         'Wrong page [01_infosec_access_control_policy.pdf, p. 9]. '
-        'Invented file [nonexistent_policy.pdf, p. 2].", [m])\n'
-        'm = MetricGrid([{"label": "TTL", "value": "2h", "unit": "[fake_unit.pdf, p. 4]", "status": "ok"}])'
+        'Invented file [nonexistent_policy.pdf, p. 2].")\n'
+        'cal = Callout("info", "Admin TTL", "Timeout is 2h [fake_unit.pdf, p. 4]")'
     )
 
     async def _tiny_deltas():
@@ -105,10 +106,16 @@ async def test_stage2_fabricated_citation_stripping_and_split_delta_guard() -> N
         "[fake_unit.pdf, p. 4]",
     }
 
+    # Verify OpenUI JSON array literals like ["p. 325", "p. 325"] inside Table Col are NEVER stripped
+    verifier = CitationVerifier([_chunk("NIST.SP.800-53r5.pdf", 325, 0.90)])
+    preserved = verifier.sanitize_text('tbl = Table([Col("Page", ["p. 325", "p. 325"])])')
+    assert '["p. 325", "p. 325"]' in preserved
+    assert verifier.stripped_citations == []
+
     # Verify localized Stage 2 abstention callouts across EN, HI, BN
     for lang, expected_marker in (("en", "Insufficient"), ("hi", "पर्याप्त"), ("bn", "পর্যাপ্ত")):
         openui_txt, tts_txt = build_abstention_openui(lang, ["01_infosec_access_control_policy.pdf"])
-        assert openui_txt.startswith("root = AnswerProse(null, null, [callout])")
+        assert openui_txt.startswith("root = Stack([callout])")
         assert expected_marker in openui_txt
         assert tts_txt
 
@@ -152,6 +159,6 @@ def test_pure_greeting_handler_preserves_factual_abstention() -> None:
 
     for lang_code, marker in (("en", "Pramana"), ("hi", "प्रमाणा"), ("bn", "প্রমাণ")):
         greet_ui, greet_tts = build_greeting_openui(lang_code)
-        assert greet_ui.startswith("root = AnswerProse(")
+        assert greet_ui.startswith("root = Stack(")
         assert marker in greet_ui
         assert greet_tts

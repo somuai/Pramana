@@ -82,22 +82,45 @@ def _extract_framework_prefix(prior_question: str) -> str:
     return " ".join(kept) if kept else "control"
 
 
+def _norm_turn_text(text: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text).strip()).lower()
+
+
+def _strict_prior_user_prompts(raw_query: str, history_turns: list[HistoryTurn]) -> list[str]:
+    """Return chronologically ordered prior user prompts, strictly excluding the current query."""
+    norm_cur = _norm_turn_text(raw_query)
+    prompts = [t.content.strip() for t in history_turns if t.role == "user" and t.content.strip()]
+    # Strip trailing repeats of the incoming turn (in case DB already persisted it or user retried)
+    while prompts and _norm_turn_text(prompts[-1]) == norm_cur:
+        prompts.pop()
+    return [p for p in prompts if _norm_turn_text(p) != norm_cur]
+
+
 def _deterministic_rewrite(raw_query: str, history_turns: list[HistoryTurn]) -> str:
     """Combine prior user-question topic with the follow-up cleanly without leaking prior subtitles."""
-    user_prompts = [t.content.strip() for t in history_turns if t.role == "user" and t.content.strip()]
+    user_prompts = _strict_prior_user_prompts(raw_query, history_turns)
     if not user_prompts:
         return raw_query
 
     latest_user_topic = user_prompts[-1].rstrip("?.।! ")
     followup = raw_query.strip()
 
-    prior_codes = list(dict.fromkeys(_CODE_TOKEN_RE.findall(latest_user_topic)))
+    # Search recent prior user turns backwards for control/policy codes if immediate turn lacked one
+    prior_codes: list[str] = []
+    anchor_for_framework = latest_user_topic
+    for cand in reversed(user_prompts[-4:]):
+        found = list(dict.fromkeys(_CODE_TOKEN_RE.findall(cand)))
+        if found:
+            prior_codes = found
+            anchor_for_framework = cand
+            break
+
     new_codes = list(dict.fromkeys(_CODE_TOKEN_RE.findall(followup)))
     prior_lower = {c.lower() for c in prior_codes}
     distinct_new = [c for c in new_codes if c.lower() not in prior_lower]
 
     if prior_codes and distinct_new:
-        framework = _extract_framework_prefix(latest_user_topic)
+        framework = _extract_framework_prefix(anchor_for_framework)
         new_str = " and ".join(distinct_new)
         if _CMP_INTENT_RE.search(followup):
             prior_str = " and ".join(prior_codes)
@@ -129,14 +152,14 @@ async def contextualize_query(
     never compounds; hybrid retrieval runs fresh against the rewritten standalone query.
     """
     nfc_raw = unicodedata.normalize("NFC", raw_query).strip()
-    if not needs_contextual_rewrite(nfc_raw, history_turns):
+    recent_user_turns = _strict_prior_user_prompts(nfc_raw, history_turns)[-4:]
+    if not recent_user_turns or not needs_contextual_rewrite(nfc_raw, history_turns):
         return nfc_raw, False
 
-    recent_user_turns = [
-        t.content.strip() for t in history_turns if t.role == "user" and t.content.strip()
-    ][-4:]
-    if not recent_user_turns:
-        return nfc_raw, False
+    # Fast zero-latency deterministic resolution when explicit control/policy codes switch
+    det_rewritten = _deterministic_rewrite(nfc_raw, history_turns)
+    if _CODE_TOKEN_RE.search(det_rewritten) and det_rewritten != nfc_raw:
+        return unicodedata.normalize("NFC", det_rewritten), True
 
     # Use live LLM condensation when non-mock provider is active, with fast timeout & deterministic fallback
     if llm_provider is not None and llm_provider.provider_name != "mock":
@@ -165,7 +188,12 @@ async def contextualize_query(
             rewritten = await asyncio.wait_for(_collect(), timeout=3.5)
             # Clean any accidental quotes/prefixes returned by model
             rewritten = rewritten.splitlines()[0].strip().strip('"').strip("'")
-            if rewritten and len(rewritten) >= 6 and "AnswerProse" not in rewritten:
+            if (
+                rewritten
+                and len(rewritten) >= 6
+                and "AnswerProse" not in rewritten
+                and "root =" not in rewritten
+            ):
                 logger.info(
                     "query_contextualized_llm",
                     raw_query=nfc_raw,

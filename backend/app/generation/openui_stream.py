@@ -67,6 +67,9 @@ class CitationVerifier:
 
         def _verify_multi_bracket(match: re.Match[str]) -> str:
             inner = match.group(1)
+            # Never confuse OpenUI JSON string array literals (e.g. ["p. 325", "p. 325"]) with citations
+            if inner.lstrip().startswith('"'):
+                return match.group(0)
             # Only intercept brackets containing page references ("p. N" or "pp. N")
             if not re.search(r"\bpp?\.\s*\d+", inner, flags=re.IGNORECASE):
                 return match.group(0)
@@ -110,34 +113,42 @@ def strip_citations_for_tts(text: str, preserve_trailing_space: bool = False) ->
 
 
 class _IncrementalOpenUITTSExtractor:
-    """Extract spoken clauses incrementally from AnswerProse.proseMarkdown / AbstentionCallout.reason."""
+    """Extract spoken clauses incrementally from OpenUI 1.0 prose/callout nodes and AbstentionCallout."""
 
     def __init__(self) -> None:
         self._line_buf = ""
         self._in_string = False
         self._escaped = False
-        self._paren_depth = 0
         self._bracket_depth = 0
         self._brace_depth = 0
-        self._arg_index = 0
-        self._component_name = ""
+        # Stack of [component_name, arg_index, entry_bracket_depth, entry_brace_depth]
+        self._call_stack: list[list[Any]] = []
         self._capturing_prose = False
         self._prose_buf = ""
-        self._pending_dot = False
 
-    def _detect_component_header(self) -> None:
-        m = re.match(r"^\s*[A-Za-z_]\w*\s*=\s*([A-Za-z_]\w*)\s*\(", self._line_buf)
-        if m:
-            self._component_name = m.group(1)
-        elif re.match(r"^\s*([A-Za-z_]\w*)\s*\(", self._line_buf):
-            self._component_name = re.match(r"^\s*([A-Za-z_]\w*)\s*\(", self._line_buf).group(1)  # type: ignore[union-attr]
+    def _detect_call_name(self) -> str:
+        before_paren = self._line_buf[:-1]
+        m = re.search(r"([A-Za-z_]\w*)\s*$", before_paren)
+        return m.group(1) if m else ""
 
     def _should_capture_current_arg(self) -> bool:
-        # AnswerProse(title=0, proseMarkdown=1, blocks=2)
-        if self._component_name == "AnswerProse" and self._arg_index == 1:
+        if not self._call_stack:
+            return False
+        comp_name, arg_idx, _, _ = self._call_stack[-1]
+        # MarkDownRenderer(textMarkdown=0, variant?=1) & TextContent(text=0, size?=1)
+        if comp_name in ("MarkDownRenderer", "TextContent") and arg_idx == 0:
+            return True
+        # CardHeader(title=0, subtitle?=1)
+        if comp_name == "CardHeader" and arg_idx in (0, 1):
+            return True
+        # Callout / TextCallout(variant=0, title=1, description=2)
+        if comp_name in ("Callout", "TextCallout") and arg_idx in (1, 2):
             return True
         # AbstentionCallout(title=0, reason=1, closestDocs=2)
-        if self._component_name == "AbstentionCallout" and self._arg_index == 1:
+        if comp_name == "AbstentionCallout" and arg_idx == 1:
+            return True
+        # Legacy AnswerProse(title=0, proseMarkdown=1, blocks=2)
+        if comp_name == "AnswerProse" and arg_idx == 1:
             return True
         return False
 
@@ -180,24 +191,22 @@ class _IncrementalOpenUITTSExtractor:
         for ch in chunk:
             if not self._in_string:
                 self._line_buf += ch
-                if ch == "\n" and self._paren_depth == 0:
+                if ch == "\n" and not self._call_stack:
                     self._line_buf = ""
-                    self._component_name = ""
-                    self._arg_index = 0
-                    continue
-                if ch == "(" and self._paren_depth == 0:
-                    self._detect_component_header()
-                    self._paren_depth = 1
-                    self._arg_index = 0
                     continue
                 if ch == "(":
-                    self._paren_depth += 1
-                elif ch == ")":
-                    self._paren_depth = max(0, self._paren_depth - 1)
-                    if self._paren_depth == 0:
-                        self._component_name = ""
-                        self._arg_index = 0
-                elif ch == "[":
+                    comp_name = self._detect_call_name()
+                    self._call_stack.append(
+                        [comp_name, 0, self._bracket_depth, self._brace_depth]
+                    )
+                    self._line_buf = ""
+                    continue
+                if ch == ")":
+                    if self._call_stack:
+                        self._call_stack.pop()
+                    self._line_buf = ""
+                    continue
+                if ch == "[":
                     self._bracket_depth += 1
                 elif ch == "]":
                     self._bracket_depth = max(0, self._bracket_depth - 1)
@@ -205,13 +214,13 @@ class _IncrementalOpenUITTSExtractor:
                     self._brace_depth += 1
                 elif ch == "}":
                     self._brace_depth = max(0, self._brace_depth - 1)
-                elif (
-                    ch == ","
-                    and self._paren_depth == 1
-                    and self._bracket_depth == 0
-                    and self._brace_depth == 0
-                ):
-                    self._arg_index += 1
+                elif ch == "," and self._call_stack:
+                    top = self._call_stack[-1]
+                    if (
+                        self._bracket_depth == top[2]
+                        and self._brace_depth == top[3]
+                    ):
+                        top[1] += 1
                 elif ch == '"':
                     self._in_string = True
                     self._escaped = False
@@ -434,6 +443,15 @@ class OpenUIStreamProcessor:
                     await self._tts_queue.put(tail_clause)
 
             final_text = "".join(self._emitted_parts)
+            if not self._spoken_clauses and final_text.strip():
+                from app.voice.tts import sanitize_for_speech
+
+                fallback_spoken = sanitize_for_speech(final_text)
+                if fallback_spoken:
+                    self._spoken_clauses.append(fallback_spoken)
+                    if self._tts_queue is not None:
+                        await self._tts_queue.put(fallback_spoken)
+
             return OpenUIStreamResult(
                 openui_text=final_text,
                 spoken_clauses=self._spoken_clauses,

@@ -45,7 +45,7 @@ def build_abstention_openui(
     closest_docs: list[str],
     reason_override: str | None = None,
 ) -> tuple[str, str]:
-    """Emit standalone AbstentionCallout inside AnswerProse(null, null, [callout])."""
+    """Emit standalone AbstentionCallout inside root = Stack([callout])."""
     copy = _ABSTENTION_COPY.get(lang, _ABSTENTION_COPY["en"])
     reason = reason_override or copy["reason"]
 
@@ -57,7 +57,7 @@ def build_abstention_openui(
             break
 
     openui = (
-        "root = AnswerProse(null, null, [callout])\n"
+        "root = Stack([callout])\n"
         f"callout = AbstentionCallout("
         f"{json.dumps(copy['title'], ensure_ascii=False)}, "
         f"{json.dumps(reason, ensure_ascii=False)}, "

@@ -114,7 +114,7 @@ async def test_10_concurrent_users_api_chat_success_rate() -> None:
                 "/api/chat",
                 json={"query": q_text, "lang": lang, "pipeline_mode": "optimized"},
             )
-            ok = resp.status_code == 200 and "AnswerProse(" in resp.json().get("openui", "")
+            ok = resp.status_code == 200 and "Stack(" in resp.json().get("openui", "")
             ok_flags.append(ok)
         return ok_flags
 

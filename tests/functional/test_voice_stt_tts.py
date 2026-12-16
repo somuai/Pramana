@@ -21,15 +21,16 @@ def test_sanitize_for_speech_strips_openui_dsl_citations_and_markdown() -> None:
     from app.voice.tts import sanitize_for_speech
 
     dsl_payload = (
-        'root = AnswerProse("Privileged Access Controls", '
+        'root = Stack([hdr, body, caps, tbl, fu, callout])\n'
+        'hdr = CardHeader("Privileged Access Controls", null)\n'
+        'body = MarkDownRenderer('
         '"Hardware FIDO2 keys are **mandatory** [01_infosec_access_control_policy.pdf, p. 1] '
         'and `admin` sessions expire after 2 hours [01_infosec_access_control_policy.pdf, p. 2]. '
         'सभी कर्मचारियों को 18 अवकाश मिलते हैं [11_karmachari_avkash_vyay_niti.pdf, p. 1]। '
-        'প্রিভিলেজড সেশনের মেয়াদ ২ ঘণ্টা [13_tathya_suraksha_niti.pdf, p. 1]।", '
-        "[m_grid, cmp_tbl, chk_list])\n"
-        'm_grid = MetricGrid([{"label": "Admin TTL", "value": "2 hours", "status": "warn"}])\n'
-        'cmp_tbl = ComparisonTable("Tiers", ["Tier", "Limit"], [["Starter", "120 req/min"]])\n'
-        'chk_list = PolicyChecklist("Steps", [{"step": "Rotate keys", "citation": "[01_infosec_access_control_policy.pdf, p. 3]"}])\n'
+        'প্রিভিলেজড সেশনের মেয়াদ ২ ঘণ্টা [13_tathya_suraksha_niti.pdf, p. 1]।")\n'
+        'caps = SnippetCardBlock([SnippetCardItem("ttl", IconText(Icon("clock", "time"), "neutral", "m", "Admin TTL", null, false, "horizontal"), BoldText("number", "2 hours"))])\n'
+        'tbl = Table([Col("Tier", ["Starter"]), Col("Limit", ["120 req/min"])])\n'
+        'fu = FollowUpBlock([FollowUpItem("Ask another question")])\n'
         'callout = AbstentionCallout("Insufficient", "No evidence found.", ["01_infosec_access_control_policy.pdf"])'
     )
 
@@ -37,10 +38,11 @@ def test_sanitize_for_speech_strips_openui_dsl_citations_and_markdown() -> None:
     assert clean
     for forbidden in (
         "root =",
-        "AnswerProse",
-        "MetricGrid",
-        "ComparisonTable",
-        "PolicyChecklist",
+        "Stack",
+        "CardHeader",
+        "MarkDownRenderer",
+        "SnippetCardBlock",
+        "FollowUpBlock",
         "AbstentionCallout",
         "01_infosec_access_control_policy.pdf",
         "11_karmachari_avkash_vyay_niti.pdf",
@@ -169,7 +171,7 @@ async def test_voice_tts_live_endpoint_and_mocked_stt_route() -> None:
             (
                 "en",
                 "en-IN-NeerjaNeural",
-                'root = AnswerProse("MFA", "FIDO2 keys are mandatory [01_infosec_access_control_policy.pdf, p. 1].", null)',
+                'root = Stack([body])\nbody = MarkDownRenderer("FIDO2 keys are mandatory [01_infosec_access_control_policy.pdf, p. 1].")',
             ),
             ("hi", "hi-IN-SwaraNeural", "सभी कर्मचारियों को 18 अवकाश मिलते हैं [11_karmachari_avkash_vyay_niti.pdf, p. 1]।"),
             ("bn", "bn-IN-TanishaaNeural", "প্রিভিলেজড সেশনের মেয়াদ ২ ঘণ্টা [13_tathya_suraksha_niti.pdf, p. 1]।"),
@@ -178,7 +180,7 @@ async def test_voice_tts_live_endpoint_and_mocked_stt_route() -> None:
             assert resp.status_code == 200, resp.text
             data = resp.json()
             assert data["voice"] == expected_voice
-            assert "AnswerProse" not in data["clean_text"]
+            assert "MarkDownRenderer" not in data["clean_text"]
             assert "p. 1" not in data["clean_text"]
             assert len(base64.b64decode(data["audio_b64"])) > 0
             assert data["mime_type"]

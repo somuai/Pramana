@@ -140,7 +140,8 @@ export function useChatWebSocket(options: UseChatWebSocketOptions = {}) {
             const delta = frame.delta ?? "";
             // Stage 2 abstention replaces any partial buffered prefix cleanly
             const isFullAbstentionReplacement =
-              delta.startsWith("root = AnswerProse(null, null") &&
+              (delta.startsWith("root = Stack([callout])") ||
+                delta.startsWith("root = AnswerProse(null, null")) &&
               turn.openuiText.length > 0;
             return {
               ...turn,

@@ -29,12 +29,12 @@ Pramana separates retrieval correctness, latency optimization, and single-pass U
   - Atomically increments `corpus_state.corpus_version` inside document insert/delete transactions so stale caches invalidate instantaneously.
 
 - **Two-Stage Hallucination Control & Multi-Provider `LLMGateway` (`backend/app/generation/`):**
-  - **Stage 1 (`abstention.py`):** Short-circuits out-of-corpus queries when `max(top5_rerank_scores) < ABSTENTION_THRESHOLD` (`0.45`) before calling any LLM (`$0.00` spend), rendering a localized `AbstentionCallout` card.
-  - **Stage 2 (`openui_stream.py`, `openui_spec.py`):** Keeps component grammar static in the prompt prefix and streams OpenUI Lang (`AnswerProse`, `ComparisonTable`, `MetricGrid`, `PolicyChecklist`, `AbstentionCallout`) in a single LLM pass while validating every inline `[doc_name, p. X]` against the retrieved top-5 sources and stripping unverified citations.
-  - **Providers (`llm_gateway.py`):** `LLM_PROVIDER=auto` selects `bedrock` (`us.amazon.nova-2-lite-v1:0` with `us.amazon.nova-micro-v1:0` burst spillover via IAM/PrivateLink) → `gemini` (`gemini-3.5-flash-lite` via `google-genai >= 3.8.0` Interactions API) → `mock`. Explicit `bedrock` or `gemini` configuration fails fast on startup if credentials are missing.
+  - **Stage 1 (`abstention.py`):** Short-circuits out-of-corpus queries when `max(top5_rerank_scores) < ABSTENTION_THRESHOLD` (`0.45`) before calling any LLM (`$0.00` spend), emitting standalone `AbstentionCallout` inside `root = Stack([callout])`.
+  - **Stage 2 (`openui_stream.py`, `openui_spec.py`, `openui_prompt.py`):** Loads a curated CLI-generated OpenUI 1.0 schema (`openui_system_prompt.txt` / `openui_spec.json`, `28` dashboard components on `Stack` root) paired with a `7,200`-char (`~1.8k` token) source context budget so single-pass OpenUI generation (`CardHeader`, `MarkDownRenderer`, `SnippetCardBlock`, `BarChart`, `LineChart`, `Tabs`, `Table`, `Accordion`, `FollowUpBlock`, `@OpenSource` action) streams with inline `[doc_name, p. X]` verification while preserving OpenUI array literals and stripping unverified citations.
+  - **Providers (`llm_gateway.py`):** `LLM_PROVIDER=auto` keeps single-provider consistency on AWS `bedrock` (`us.amazon.nova-2-lite-v1:0` via IAM/PrivateLink) with automatic failover to `gemini` (`gemini-3.5-flash-lite` via `google-genai >= 3.8.0` Interactions API) or `mock`. Users can also switch explicitly between `Auto`, `Nova 2`, and `Gemini 3.5` in the top bar. Explicit `bedrock` or `gemini` configuration fails fast on startup if credentials are missing.
 
 - **Multi-Turn Memory & In-App PDF Reader (`backend/app/core/sessions.py`, `backend/app/retrieval/contextualizer.py`, `frontend/src/components/DocumentViewerDrawer.tsx`):**
-  - Persists `chat_sessions` and `chat_messages` in PostgreSQL 17 and rewrites follow-up pronouns into standalone search queries from recent turns without trusting prior assistant answers as factual evidence.
+  - Persists `chat_sessions` and `chat_messages` in PostgreSQL 17 and rewrites follow-up queries using strictly prior user turns (filtering any trailing duplicate current turn and resolving switching control codes such as `SC-7(4)` → `SC-7(5)` deterministically without trusting prior assistant answers as factual evidence).
   - Streams uploaded files inline (`GET /api/documents/{id}/file#page=N`) for slide-over PDF inspection and citation-to-page jumping.
 
 - **Parallel Multilingual Voice (`backend/app/voice/`):**
@@ -46,7 +46,7 @@ Pramana separates retrieval correctness, latency optimization, and single-pass U
   - Fails open gracefully on Redis connection errors and supports constant-time `X-Benchmark-Run` bypass gating (`BENCHMARK_BYPASS_TOKEN`) for load tests.
 
 - **Warm Paper & Ink OpenUI 1.0 + VantaUI Workspace ([`DESIGN.md`](./DESIGN.md)):**
-  - Light editorial 3-pane layout (`#FFFFFF` reading canvas, `#F7F6F3` stone rails, `1px solid #E6E4DF` hairlines, `#1D4ED8` cobalt citation/focus accent) combining `Newsreader`, `Inter Variable`, `Plus Jakarta Sans`, `JetBrains Mono` (`tnum`), `@openuidev/react-lang`, VantaUI `@base-ui/react` primitives, `motion/react`, GSAP spotlights/waterfalls, `<NumberFlow />`, and `@formkit/auto-animate`.
+  - Light editorial 3-pane layout (`#FFFFFF` reading canvas, `#F7F6F3` stone rails, `1px solid #E6E4DF` hairlines, `#1D4ED8` cobalt citation/focus accent) built on curated OpenUI 1.0 components (`Stack` root, `@OpenSource` inspector deep-linking, inline `#pramana-cite/` pills, `legacyAdapter.ts` backward compatibility for archived chats, word-wrapped KPI cards & tables), VantaUI `@base-ui/react` primitives, `motion/react`, GSAP spotlights/waterfalls, `<NumberFlow />`, and `@formkit/auto-animate`.
 
 ---
 
@@ -71,7 +71,7 @@ Open **http://localhost:80**. On first boot (`AUTO_SEED_CORPUS=true`), the 14 se
 ```bash
 make up          # Copy .env if missing and run docker compose up --build -d
 make ps          # Inspect container health status
-make test        # Run all 41 pytest tests inside pramana-backend
+make test        # Run all 45 pytest tests inside pramana-backend
 make eval        # Run 45-case multilingual evaluation suite (EN/HI/BN + unanswerables)
 make bench       # Run 10-user concurrent benchmark and update docs/BENCHMARK_REPORT.md
 make seed        # Deterministically regenerate/ingest the 14-doc seed corpus
@@ -114,12 +114,12 @@ Pramana/
 ├── frontend/src/
 │   ├── components/     # 3-pane workspace, ExecutionStepper, DocumentViewerDrawer, motion & VantaUI primitives
 │   ├── hooks/          # WebSocket frame consumer & Web Audio gapless TTS playback + barge-in
-│   └── openui/         # OpenUI 1.0 Zod component catalog (synced with backend/app/generation/openui_spec.py)
+│   ├── openui/         # Curated OpenUI 1.0 library, AbstentionCallout, citation pills & legacyAdapter
 ├── infra/postgres/     # PostgreSQL 17 initialization SQL (pgvector, pg_trgm, HNSW & GIN indexes)
 ├── scripts/            # Deterministic 14-doc EN/HI/BN corpus generator (generate_seed_corpus.py)
 ├── evals/              # 45-case multilingual accuracy/recall/citation/abstention suite
 ├── benchmarks/         # 10-user cold vs warm concurrency harness generating docs/BENCHMARK_REPORT.md
-├── tests/              # 41 pytest tests across functional/, regression/, and performance/
+├── tests/              # 45 pytest tests across functional/, regression/, and performance/
 └── docs/               # ARCHITECTURE.md, DECISIONS.md, BENCHMARK_REPORT.md, LIMITATIONS_AND_PRODUCTION.md, diagrams/
 ```
 
@@ -127,8 +127,9 @@ Pramana/
 
 ## Verified Tests, Evals & Benchmarks
 
-- **Automated Test Suite (`make test`):** **41 / 41 passed** inside `pramana-backend`, covering ingestion idempotency, OpenUI frontend/backend schema parity, HTTP/WS Redis sliding-window `429` enforcement & Redis fail-open recovery, voice STT/TTS sanitization and `barge_in`, session history & needle boosting, Tier-2 control-ID cache guards (`SC-7(4)` vs. `SC-7(5)`), Stage-1 abstention & fabricated citation stripping, and 10-user concurrent throughput + latency gates.
-- **45-Case Multilingual Evaluation (`make eval` on live AWS Bedrock `us.amazon.nova-2-lite-v1:0`):**
+- **Automated Test Suite (`make test`):** **45 pytest tests** across `tests/functional/`, `tests/regression/`, and `tests/performance/`, covering ingestion idempotency, OpenUI 1.0 CLI spec/frontend parity, HTTP/WS Redis sliding-window `429` enforcement & fail-open recovery, voice STT/TTS call-stack extraction & `barge_in`, session history & duplicate-turn contextualizer guards, Tier-2 control-ID cache isolation (`SC-7(4)` vs. `SC-7(5)`), Stage-1 abstention & JSON-array-safe citation verification, and 10-user concurrent throughput + latency gates.
+- **Pre-OpenUI 1.0 Historical 45-Case Multilingual Eval & 10-User Benchmark Runs (`us.amazon.nova-2-lite-v1:0`, see [`BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md) for full run metadata):**
+  - *Note:* The full 45-case `make eval` and 10-user `make bench` tables below were recorded on the pre-OpenUI-1.0 pipeline (v107, 14 docs); after migrating to the curated 28-component OpenUI 1.0 catalog and capping context budgets, cold 2-turn `SC-7(5)` comparison telemetry on the 17-doc / 1,775+ page NIST+AWS+Reliance corpus measured `4,943` input tokens (`$0.00037` / `8,235 ms` end-to-end on CPU Docker Compose).
   - **Retrieval Recall@5:** `100.0%` (target `≥ 85%`)
   - **Answer Accuracy (Answerable):** `96.7%` across `EN` (`100.0%`), `HI` (`83.3%`), and `BN` (`100.0%`) (target `≥ 85%`)
   - **Source Citation Accuracy:** `93.3%` (target `≥ 90%`)
@@ -147,4 +148,4 @@ Pramana/
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — System topology, 6-stage evidence/voice funnel, and physical database ERD
 - [`docs/DECISIONS.md`](./docs/DECISIONS.md) — Architecture decision records and FinOps TCO (`pgvector` vs. OpenSearch Serverless)
 - [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md) — Full 10-user P50/P95/P99 latency, batching, cache, and cost telemetry
-- [`docs/LIMITATIONS_AND_PRODUCTION.md`](./docs/LIMITATIONS_AND_PRODUCTION.md) — CPU constraints, model licensing (`BAAI/bge-reranker-v2-m3`), and AWS VPC deployment checklist
+- [`docs/LIMITATIONS_AND_PRODUCTION.md`](./docs/LIMITATIONS_AND_PRODUCTION.md) — CPU constraints, model licensing (`BAAI/bge-reranker-v2-m3`), and Enterprise SOC 2 / GDPR / NIST AI RMF / OWASP LLM Top 10 production-readiness audit
