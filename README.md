@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-# Pramana — Verified Enterprise Hybrid RAG, Generative UI & Voice Assistant
+# Pramana 
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-1D4ED8.svg?style=flat-square)](./LICENSE)
 [![Python 3.12 · FastAPI](https://img.shields.io/badge/Python_3.12-FastAPI-18181B.svg?style=flat-square)](./backend)
