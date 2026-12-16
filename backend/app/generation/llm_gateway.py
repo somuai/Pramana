@@ -396,6 +396,11 @@ class MockProvider(BaseLLMProvider):
         return query, lang
 
     @staticmethod
+    def _extract_clarification_style(user_prompt: str) -> str | None:
+        m_c = re.search(r"Clarification Style:\s*(\w+)", user_prompt)
+        return m_c.group(1).strip().lower() if m_c else None
+
+    @staticmethod
     def _parse_sources(user_prompt: str) -> list[dict[str, Any]]:
         sources = []
         for m in _SOURCE_HEADER_RE.finditer(user_prompt):
@@ -445,7 +450,13 @@ class MockProvider(BaseLLMProvider):
             return bool(sources)
         return hits >= 1
 
-    def _synthesize_openui(self, query: str, lang: str, sources: list[dict[str, Any]]) -> str:
+    def _synthesize_openui(
+        self,
+        query: str,
+        lang: str,
+        sources: list[dict[str, Any]],
+        clarify_style: str | None = None,
+    ) -> str:
         if not sources or not self._has_grounding_overlap(query, sources):
             return "INSUFFICIENT_EVIDENCE"
 
@@ -480,6 +491,13 @@ class MockProvider(BaseLLMProvider):
             prose_sentences.append(f"{excerpt} [{src['doc_name']}, p. {src['page']}]")
 
         prose_text = " ".join(prose_sentences)
+        if clarify_style:
+            prefixes = {
+                "en": "In plain words: ",
+                "hi": "सरल शब्दों में: ",
+                "bn": "সহজ ভাষায়: ",
+            }
+            prose_text = f"{prefixes.get(lang, prefixes['en'])}{prose_text}"
         title = top_sources[0]["section"]
 
         root_children = ["header", "summary"]
@@ -570,8 +588,9 @@ class MockProvider(BaseLLMProvider):
             system_prefix, user_prompt, max_output_tokens, token_budget
         )
         query, lang = self._extract_query_and_lang(user_prompt)
+        clarify_style = self._extract_clarification_style(user_prompt)
         sources = self._parse_sources(user_prompt)
-        output = self._synthesize_openui(query, lang, sources)
+        output = self._synthesize_openui(query, lang, sources, clarify_style=clarify_style)
 
         chunk_size = 24
         for idx in range(0, len(output), chunk_size):

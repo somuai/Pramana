@@ -53,11 +53,38 @@ _LANG_LABELS = {
 
 _MAX_SOURCE_CONTEXT_CHARS = 3600
 
+_CLARIFY_INSTRUCTIONS: dict[str, str] = {
+    "simplify": (
+        "PEDAGOGICAL MODE — SIMPLIFY: The user asked for an easier explanation. "
+        "Explain clearly in plain, everyday wording (step-by-step or simple analogy) strictly grounded in `[SOURCE i]`, "
+        "defining technical terms cleanly while keeping exact `[doc_name, p. X]` citations."
+    ),
+    "example": (
+        "PEDAGOGICAL MODE — CONCRETE EXAMPLE: The user asked for an example. "
+        "Provide a practical, easy-to-follow scenario strictly illustrating the exact rules in `[SOURCE i]`, "
+        "without inventing unstated figures, and keep inline `[doc_name, p. X]` citations."
+    ),
+    "summarize": (
+        "PEDAGOGICAL MODE — BRIEF SUMMARY: The user asked for a concise summary. "
+        "Summarize the core rules into 3-5 crisp takeaways strictly from `[SOURCE i]` with `[doc_name, p. X]` citations."
+    ),
+    "elaborate": (
+        "PEDAGOGICAL MODE — DEEPER EXPLANATION: The user asked why or for more detail. "
+        "Explain the purpose, operational mechanics, and conditions strictly from `[SOURCE i]` with `[doc_name, p. X]` citations."
+    ),
+    "translate": (
+        "PEDAGOGICAL MODE — TARGET LANGUAGE EXPLANATION: Deliver the full explanation naturally in the Target Response Language above, "
+        "keeping policy/control codes (e.g. SC-7(4), RPO) and `[doc_name, p. X]` citations exact."
+    ),
+}
+
 
 def build_user_prompt(
     query: str,
     target_lang: str,
     chunks: list[RetrievedChunk],
+    clarification_style: str | None = None,
+    raw_user_query: str | None = None,
 ) -> str:
     """Format retrieved chunks and query into the dynamic suffix within a tight ~1.8k token context budget."""
     lang_label = _LANG_LABELS.get(target_lang, "English (en)")
@@ -79,9 +106,18 @@ def build_user_prompt(
 
     sources_str = "\n\n".join(source_blocks) if source_blocks else "[NO SOURCES RETRIEVED]"
 
+    clarify_block = ""
+    if clarification_style and clarification_style in _CLARIFY_INSTRUCTIONS:
+        clarify_block = (
+            f"Clarification Style: {clarification_style}\n"
+            f"User Follow-up Request: {(raw_user_query or '').strip()}\n"
+            f"{_CLARIFY_INSTRUCTIONS[clarification_style]}\n"
+        )
+
     return (
         f"Target Response Language: {lang_label}\n"
-        f"User Query: {query}\n\n"
+        f"User Query: {query}\n"
+        f"{clarify_block}\n"
         f"Retrieved Sources:\n{sources_str}\n\n"
         "Generate OpenUI Lang starting with `root = Stack(...)`, or output `INSUFFICIENT_EVIDENCE`."
     )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 import unicodedata
 import uuid
@@ -24,6 +25,7 @@ from app.core.sessions import (
 from app.generation.abstention import build_abstention_openui, should_abstain_pre_llm
 from app.generation.greeting import (
     analyze_greeting,
+    build_clarification_needed_openui,
     build_greeting_openui,
 )
 from app.generation.llm_gateway import (
@@ -33,11 +35,11 @@ from app.generation.llm_gateway import (
 )
 from app.generation.openui_prompt import OPENUI_SYSTEM_PROMPT_PREFIX, build_user_prompt
 from app.generation.openui_stream import OpenUIStreamProcessor
-from app.retrieval.contextualizer import contextualize_query
+from app.retrieval.contextualizer import analyze_clarification, contextualize_query
 from app.retrieval.embedder import EmbedderService
 from app.retrieval.hybrid import RetrievedChunk, hybrid_retrieve
 from app.retrieval.reranker import RerankerService
-from app.voice.lang import detect_query_language
+from app.voice.lang import detect_explicit_language_request, detect_query_language
 
 logger = structlog.get_logger(__name__)
 _tracer = get_tracer("pramana.pipeline")
@@ -168,6 +170,8 @@ async def run_rag_pipeline(
     req_id = request_id_ctx.get()
     mode: Literal["optimized", "baseline"] = pipeline_mode or settings.pipeline_mode
     nfc_query = unicodedata.normalize("NFC", query).strip()
+    if not nfc_query or not re.sub(r"[\W_]+", "", nfc_query, flags=re.UNICODE):
+        raise ValueError("Please enter a clear question or select a document topic.")
     target_lang = detect_query_language(nfc_query, lang_override)
     model_scope = (
         model_preference
@@ -190,10 +194,27 @@ async def run_rag_pipeline(
             query=nfc_query,
             lang=target_lang,
         )
-        retrieval_query, was_rewritten = await contextualize_query(
-            nfc_query, history_turns, llm_provider=initial_llm
-        )
-        effective_lang = detect_query_language(retrieval_query, lang_override)
+        clarify_intent = analyze_clarification(nfc_query, history_turns)
+        clarification_style: str | None = None
+        if clarify_intent.is_clarification and clarify_intent.topic_query:
+            retrieval_query = unicodedata.normalize("NFC", clarify_intent.topic_query)
+            was_rewritten = True
+            clarification_style = clarify_intent.style
+        else:
+            retrieval_query, was_rewritten = await contextualize_query(
+                nfc_query, history_turns, llm_provider=initial_llm
+            )
+
+        explicit_req_lang = detect_explicit_language_request(nfc_query)
+        if lang_override in ("en", "hi", "bn"):
+            effective_lang = lang_override  # type: ignore[assignment]
+        elif explicit_req_lang is not None:
+            effective_lang = explicit_req_lang
+        elif clarify_intent.is_clarification or target_lang in ("hi", "bn"):
+            effective_lang = target_lang
+        else:
+            effective_lang = detect_query_language(retrieval_query, lang_override)
+        target_lang = effective_lang
         rewritten_out = retrieval_query if was_rewritten else None
 
         # ------------------------------------------------------------------
@@ -256,9 +277,67 @@ async def run_rag_pipeline(
             )
 
         # ------------------------------------------------------------------
+        # Zero-History Clarification Prompt ($0.00; asks what topic to explain)
+        # ------------------------------------------------------------------
+        if clarify_intent.is_clarification and clarify_intent.needs_topic_prompt:
+            if on_citations is not None:
+                await on_citations([])
+            openui_clarify, clarify_tts = build_clarification_needed_openui(target_lang)
+            ttft_ms = (time.perf_counter() - t_start) * 1000.0
+            if on_ui_delta is not None:
+                await on_ui_delta(openui_clarify)
+            if tts_queue is not None:
+                await tts_queue.put(clarify_tts)
+                await tts_queue.put(None)
+            total_ms = (time.perf_counter() - t_start) * 1000.0
+            tel = PipelineTelemetry(
+                request_id=req_id,
+                pipeline_mode=mode,
+                detected_lang=target_lang,
+                corpus_version=corpus_version,
+                abstained=False,
+                cache_tier=None,
+                retrieval_ms=0.0,
+                rerank_ms=0.0,
+                ttft_ms=round(ttft_ms, 2),
+                ttfa_ms=None,
+                total_ms=round(total_ms, 2),
+                batch_size=1,
+                queue_wait_ms=0.0,
+                tokens_in=0,
+                tokens_out=0,
+                estimated_usd=0.0,
+                provider=initial_llm.provider_name,
+                model_id=initial_llm.model_id,
+                routing_reason=initial_route_reason,
+                session_id=session_id,
+                raw_query=nfc_query,
+                rewritten_query=None,
+            )
+            await _log_query(pool, nfc_query, tel)
+            if session_id:
+                await persist_turn_pair(
+                    pool,
+                    session_id=session_id,
+                    user_query=nfc_query,
+                    assistant_summary=clarify_tts,
+                    openui_raw=openui_clarify,
+                    citations=[],
+                    telemetry=asdict(tel),
+                )
+            return PipelineResult(
+                openui_text=openui_clarify,
+                spoken_clauses=[clarify_tts],
+                citations=[],
+                verified_citations=[],
+                stripped_citations=[],
+                telemetry=tel,
+            )
+
+        # ------------------------------------------------------------------
         # Tier 1 Exact Cache (checked BEFORE embedding / DB / LLM)
         # ------------------------------------------------------------------
-        if mode == "optimized":
+        if mode == "optimized" and clarification_style is None:
             if on_stage is not None:
                 await on_stage("cache", "Checking Tier 1 exact cache")
             t1_hit = await cache.get_tier1_exact(
@@ -337,7 +416,7 @@ async def run_rag_pipeline(
         )
         embed_ms = (time.perf_counter() - t_emb_start) * 1000.0
 
-        if mode == "optimized":
+        if mode == "optimized" and clarification_style is None:
             t2_hit = await cache.get_tier2_semantic(
                 corpus_version=corpus_version,
                 lang=effective_lang,
@@ -443,7 +522,7 @@ async def run_rag_pipeline(
                 await tts_queue.put(None)
 
             spoken_clauses = [tts_msg]
-            if mode == "optimized":
+            if mode == "optimized" and clarification_style is None:
                 await cache.set_both(
                     corpus_version=corpus_version,
                     lang=effective_lang,
@@ -535,7 +614,13 @@ async def run_rag_pipeline(
             await on_stage("generation", f"Streaming OpenUI via {model_short}")
 
         first_token_ms: float | None = None
-        user_prompt = build_user_prompt(retrieval_query, target_lang, retrieval_res.chunks)
+        user_prompt = build_user_prompt(
+            retrieval_query,
+            target_lang,
+            retrieval_res.chunks,
+            clarification_style=clarification_style,
+            raw_user_query=nfc_query,
+        )
         providers_map = dict(llm_providers or {})
         providers_map.setdefault(llm_provider.provider_name, llm_provider)
         fallback_order = (
@@ -604,7 +689,7 @@ async def run_rag_pipeline(
             active_llm.model_id, stream_res.tokens_in, stream_res.tokens_out
         )
 
-        if mode == "optimized":
+        if mode == "optimized" and clarification_style is None:
             await cache.set_both(
                 corpus_version=corpus_version,
                 lang=effective_lang,

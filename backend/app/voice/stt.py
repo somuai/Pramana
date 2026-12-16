@@ -7,6 +7,7 @@ import base64
 import io
 import mimetypes
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass
@@ -42,6 +43,38 @@ _WHISPER_INITIAL_PROMPT: dict[str, str] = {
     "hi": "यह प्रश्न हिंदी देवनागरी लिपि में है।",
     "bn": "এই প্রশ্নটি বাংলা ভাষায় জিজ্ঞাসা করা হয়েছে।",
 }
+
+_WHISPER_PHANTOM_PHRASES = frozenset({
+    "thank you",
+    "thanks",
+    "thanks for watching",
+    "thank you for watching",
+    "thank you very much",
+    "you",
+    "bye",
+    "bye bye",
+    "goodbye",
+    "subtitles by",
+    "amara org",
+    "music",
+    "applause",
+    "silence",
+    "hmm",
+    "uh",
+    "um",
+    "ah",
+})
+
+
+def _is_phantom_or_noise_transcript(text: str, rms: float) -> bool:
+    """Reject known Whisper silence hallucinations and punctuation-only transcripts."""
+    alnum = re.sub(r"[\W_]+", "", text or "", flags=re.UNICODE)
+    if len(alnum) < 2:
+        return True
+    norm_phrase = " ".join(re.findall(r"[a-z]+", (text or "").lower()))
+    if norm_phrase in _WHISPER_PHANTOM_PHRASES and rms < 0.02:
+        return True
+    return rms < 0.0025
 
 
 @dataclass(slots=True)
@@ -265,6 +298,12 @@ class STTService:
         if audio_np.size < 1600 and not is_mock_model:
             raise ValueError("Recording was too short or silent. Please hold and speak a full question.")
 
+        rms = float(np.sqrt(np.mean(np.square(audio_np)))) if audio_np.size > 0 else 0.0
+        if rms < 0.0025 and not is_mock_model:
+            raise ValueError(
+                "Could not hear clear speech from your microphone. Please check your mic input and speak clearly."
+            )
+
         initial_prompt = _WHISPER_INITIAL_PROMPT.get(whisper_lang) if whisper_lang else None
         segments, info = model.transcribe(
             audio_np,
@@ -274,8 +313,8 @@ class STTService:
             initial_prompt=initial_prompt,
         )
         text = _collect_segments_text(segments)
-        if not text:
-            # Retry once without aggressive Silero VAD trimming for brief/soft phrases
+        if not text and rms >= 0.006:
+            # Retry once without aggressive Silero VAD trimming only when real vocal energy exists
             segments_novad, info_novad = model.transcribe(
                 audio_np,
                 language=whisper_lang,
@@ -285,6 +324,12 @@ class STTService:
             )
             text = _collect_segments_text(segments_novad)
             info = info_novad
+
+        if _is_phantom_or_noise_transcript(text, rms):
+            logger.info("stt_phantom_or_noise_rejected", text=text, rms=round(rms, 5))
+            raise ValueError(
+                "No clear speech was recognized (only background noise or silence detected). Please try speaking again."
+            )
 
         model_lang = getattr(info, "language", None)
         detected = _resolve_language(text, lang_hint, model_lang)
@@ -355,7 +400,7 @@ class STTService:
                     parts.append(str(out_txt))
             text = " ".join(parts).strip()
 
-        if not text:
+        if not text or len(re.sub(r"[\W_]+", "", text, flags=re.UNICODE)) < 2:
             raise ValueError(
                 "Could not detect clear speech in the recording. Please speak clearly and try again."
             )

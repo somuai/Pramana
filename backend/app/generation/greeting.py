@@ -218,3 +218,62 @@ def build_greeting_openui(lang: str) -> tuple[str, str]:
         f"fu2 = FollowUpItem({json.dumps(fu_list[1], ensure_ascii=False)})",
     ]
     return "\n".join(lines), copy["tts"]
+
+
+_CLARIFY_EMPTY_COPY = {
+    "en": {
+        "title": "Tell Me What You'd Like Explained",
+        "prose": (
+            "I don't have an earlier question in this conversation yet. "
+            "Ask about a specific policy, security control, financial metric, or document section—and if anything feels unclear afterwards, "
+            "just ask me to simplify, give an example, or translate into Hindi or Bengali."
+        ),
+        "tts": "I don't have an earlier question in this chat yet. Please tell me which policy, control, or document topic you would like me to explain.",
+    },
+    "hi": {
+        "title": "कृपया विषय बताएँ जिसे मैं समझाऊँ",
+        "prose": (
+            "इस बातचीत में अभी कोई पिछला प्रश्न नहीं है। "
+            "कृपया बताएँ कि आप किस नीति, सुरक्षा नियंत्रण (जैसे NIST SC-7(4)), या दस्तावेज़ के किस हिस्से को समझना चाहते हैं—उसके बाद मैं उसे सरल शब्दों या उदाहरण के साथ समझा दूँगा।"
+        ),
+        "tts": "इस बातचीत में अभी कोई पिछला प्रश्न नहीं है। कृपया बताएँ कि आप किस नीति या विषय को सरल शब्दों में समझना चाहते हैं।",
+    },
+    "bn": {
+        "title": "আপনি কোন বিষয়টি বুঝতে চান তা জানান",
+        "prose": (
+            "এই কথোপকথনে এখনো কোনো পূর্ববর্তী প্রশ্ন নেই। "
+            "অনুগ্রহ করে জানান আপনি কোন নীতি, নিরাপত্তা নিয়ন্ত্রণ (যেমন NIST SC-7(4)), বা নথির কোন অংশটি সহজভাবে বুঝতে চান—আমি সাথে সাথে উদাহরণসহ বুঝিয়ে দেব।"
+        ),
+        "tts": "এই কথোপকথনে এখনো কোনো আগের প্রশ্ন নেই। অনুগ্রহ করে জানান আপনি কোন নীতি বা বিষয়টি সহজভাবে বুঝতে চান।",
+    },
+}
+
+
+def build_clarification_needed_openui(lang: str) -> tuple[str, str]:
+    """Build a helpful localized OpenUI 1.0 prompt when a user asks for clarification with no prior turn."""
+    copy = _CLARIFY_EMPTY_COPY.get(lang, _CLARIFY_EMPTY_COPY["en"])
+    followups_by_lang = {
+        "en": [
+            "What does NIST control SC-7(4) require?",
+            "What are the Tier-0 RPO and RTO targets?",
+        ],
+        "hi": [
+            "कर्मचारी अवकाश और यात्रा व्यय नीति के प्रमुख नियम क्या हैं?",
+            "NIST नियंत्रण SC-7(4) क्या आवश्यक करता है?",
+        ],
+        "bn": [
+            "তথ্য নিরাপত্তা ও অ্যাক্সেস নীতি অনুযায়ী মূল নিয়মাবলী কী কী?",
+            "NIST নিয়ন্ত্রণ SC-7(4) কী প্রয়োজন করে?",
+        ],
+    }
+    fu_list = followups_by_lang.get(lang, followups_by_lang["en"])
+    lines = [
+        "root = Stack([clarify_card, followups])",
+        "clarify_card = Card([hdr, body])",
+        f"hdr = CardHeader({json.dumps(copy['title'], ensure_ascii=False)}, null)",
+        f"body = MarkDownRenderer({json.dumps(copy['prose'], ensure_ascii=False)})",
+        "followups = FollowUpBlock([fu1, fu2])",
+        f"fu1 = FollowUpItem({json.dumps(fu_list[0], ensure_ascii=False)})",
+        f"fu2 = FollowUpItem({json.dumps(fu_list[1], ensure_ascii=False)})",
+    ]
+    return "\n".join(lines), copy["tts"]

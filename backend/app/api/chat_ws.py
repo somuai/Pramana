@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import re
 import uuid
 from dataclasses import asdict
 from typing import Any, Literal
@@ -15,7 +16,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from app.core.logging import request_id_ctx
 from app.generation.greeting import analyze_greeting
 from app.generation.pipeline import run_rag_pipeline
-from app.voice.lang import detect_query_language
+from app.voice.lang import detect_explicit_language_request, detect_query_language
 from app.voice.stt import STTService
 from app.voice.tts import TTSService
 
@@ -174,13 +175,17 @@ async def chat_websocket(websocket: WebSocket) -> None:
                         }
                     )
                     return
-                if lang_override is None:
+                if (
+                    lang_override is None
+                    and stt_res.detected_lang in ("hi", "bn")
+                    and detect_explicit_language_request(query_text) is None
+                ):
                     lang_override = stt_res.detected_lang
             else:
                 query_text = str(payload.get("query") or "").strip()
-                if not query_text:
+                if not query_text or not re.sub(r"[\W_]+", "", query_text, flags=re.UNICODE):
                     await send_frame(
-                        {"type": "error", "detail": "Query text cannot be empty."}
+                        {"type": "error", "detail": "Please enter a clear question or select a document topic."}
                     )
                     return
 

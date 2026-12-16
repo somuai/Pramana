@@ -3,22 +3,103 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass
 import re
 import unicodedata
+from typing import Literal
 
 import structlog
 
 from app.core.sessions import HistoryTurn
 from app.generation.greeting import is_pure_greeting
 from app.generation.llm_gateway import BaseLLMProvider
+from app.voice.lang import SupportedLang, detect_explicit_language_request
 
 logger = structlog.get_logger(__name__)
 
+ClarificationStyle = Literal["simplify", "example", "summarize", "elaborate", "translate"]
+
+
+@dataclass(slots=True)
+class ClarificationIntent:
+    """Structured interpretation of conversational/pedagogical clarification follow-ups."""
+
+    is_clarification: bool
+    style: ClarificationStyle | None = None
+    requested_lang: SupportedLang | None = None
+    topic_query: str | None = None
+    needs_topic_prompt: bool = False
+
+
 _FOLLOWUP_PATTERNS = re.compile(
     r"(\b(it|its|that|this|those|these|they|them|their|both|neither|same|above|previous|former|latter)\b"
-    r"|^\s*(what about|how about|and what|and how|compare|elaborate|explain more|tell me more|why|how)\b"
-    r"|(इसके|उसकी|उसका|उनका|दोनों|और क्या|तुलना|इसके बारे)"
-    r"|(এটি|সেটি|তাদের|উভয়|আরও|তুলনা))",
+    r"|^\s*(what about|how about|and what|and how|compare|elaborate|explain|simplify|summarize|translate|repeat|re-explain|clarify|give an example|why|how)\b"
+    r"|(don'?t understand|didn'?t understand|not clear|unclear|confused|plain english|simple words)"
+    r"|(इसके|उसकी|उसका|उनका|दोनों|और क्या|तुलना|इसके बारे|समझ नहीं|समझाओ|समझाइए|आसान|सरल|दोबारा|दुबारा)"
+    r"|(samajh|samjhao|samjhaiye|batao|bataiye|dobara|dubara|aasan|saral)"
+    r"|(এটি|সেটি|তাদের|উভয়|আরও|তুলনা|বুঝতে পার|বুঝিনি|বোঝাও|বুঝিয়ে|সহজ করে|আবার বল)"
+    r"|(bujhte|parini|parchina|bujhini|bujhiye|bujhao|sohoj|shohoj))",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_META_CLARIFY_SIGNAL_RE = re.compile(
+    r"(\b(?:don'?t\s+understand|do\s+not\s+understand|did\s+not\s+understand|didn'?t\s+understand"
+    r"|not\s+clear|unclear|confused|confusion|make\s+(?:it|this|that)\s+simple|simplify"
+    r"|explain\s+(?:it|this|that|again)|re-?explain|explain\s+in\s+simple|simple\s+words|simple\s+terms"
+    r"|plain\s+english|layman|eli5|break\s+(?:it|this|that)\s+down|what\s+does\s+(?:it|this|that)\s+mean"
+    r"|what\s+do\s+you\s+mean|say\s+(?:it|that)\s+again|repeat\s+(?:it|that)|pardon|clarify"
+    r"|elaborate|explain\s+more|tell\s+me\s+more|go\s+deeper|summarize|summary|tldr|tl;dr|briefly|in\s+short"
+    r"|translate(?:\s+(?:it|this|that))?|(?:give|show)\s+(?:me\s+)?an?\s+example|for\s+example|for\s+instance)\b"
+    r"|^\s*(?:explain|why|how|what|example|summarize|translate)\s*\??\s*$"
+    r"|समझ\s*(?:में\s*)?नहीं|नहीं\s+समझ|स्पष्ट\s+नहीं|आसान\s+(?:भाषा|शब्दों)|सरल\s+(?:भाषा|शब्दों)"
+    r"|फिर\s+से\s+(?:समझा|बता)|दोबारा\s+(?:समझा|बता)|दुबारा\s+(?:समझा|बता)|समझाओ|समझाइए|उदाहरण|संक्षेप\s+में"
+    r"|\b(?:samajh\s+(?:me\s+)?(?:nahi|nhi)|(?:nahi|nhi)\s+samjha|aasan\s+bhasha|saral\s+bhasha|samjhao|samjhaiye|bataiye|dubara|dobara|udaharan|misaal)\b"
+    r"|বুঝতে\s+পার(?:ি\s*নি|ছি\s*না)|বুঝি\s*নি|বুঝিনি|স্পষ্ট\s+নয়|সহজ\s+(?:করে|ভাষায়)|আবার\s+(?:বলো|বলুন|বোঝাও)|আরেকবার"
+    r"|বুঝিয়ে\s+(?:বলো|বলুন|দাও)|বোঝাও|উদাহরণ|সংক্ষেপে"
+    r"|\b(?:bujhte\s+par(?:ini|i\s+ni|china)|bujhini|bujhlam\s+na|sohoj\s+kore|shohoj\s+kore|sohoj\s+bhashay|bujhiye\s+(?:bolo|bolun)|bujhao|abar\s+bolo|udahoron)\b)",
+    re.IGNORECASE | re.UNICODE,
+)
+
+_META_STOPWORDS = frozenset({
+    # English conversational & clarification scaffolding
+    "i", "me", "my", "we", "you", "your", "it", "its", "this", "that", "these", "those", "there",
+    "do", "don", "dont", "did", "didnt", "didn", "can", "could", "would", "will", "please", "pls",
+    "is", "are", "was", "were", "be", "not", "no", "too", "very", "more", "again", "clearly", "clear",
+    "unclear", "confused", "understand", "understood", "mean", "meaning", "does", "explain", "reexplain",
+    "simplify", "simple", "simpler", "easy", "easier", "plain", "terms", "words", "language", "layman",
+    "eli5", "break", "down", "say", "tell", "repeat", "clarify", "elaborate", "detail", "details",
+    "deeper", "summarize", "summary", "tldr", "briefly", "brief", "short", "version", "bullet", "points",
+    "translate", "translation", "give", "show", "example", "examples", "instance", "why", "how", "what",
+    "about", "into", "in", "to", "for", "of", "the", "a", "an", "with", "on", "as", "make", "just",
+    "hindi", "bengali", "bangla", "english", "hinglish",
+    # Hinglish & Devanagari scaffolding
+    "mujhe", "mujhko", "mera", "aap", "tum", "samajh", "samjhao", "samjha", "samjhaiye", "nahi", "nhi",
+    "na", "aaya", "aayi", "aasan", "saral", "bhasha", "shabd", "shabdon", "batao", "bataiye", "bolo",
+    "kaise", "kyun", "kyon", "kya", "matlab", "kripya", "dubara", "dobara", "phir", "fir", "se", "iska",
+    "iski", "iske", "yeh", "woh", "mein", "me", "main", "karo", "kijiye", "udaharan", "misaal", "chahiye",
+    "मुझे", "मुझको", "मैं", "आप", "तुम", "यह", "इसे", "इसको", "वह", "उसे", "समझ", "समझाओ", "समझाइए",
+    "नहीं", "आया", "आई", "में", "म", "आसान", "सरल", "भाषा", "शब्दों", "बताओ", "बताइए", "फिर", "से",
+    "दोबारा", "दुबारा", "क्या", "मतलब", "कृपया", "उदाहरण", "संक्षेप", "विस्तार", "स्पष्ट", "क्लियर",
+    "हिंदी", "हिन्दी", "बंगाली", "अंग्रेजी", "अंग्रेज़ी", "है", "हैं", "करो", "कीजिए", "दीजिए", "दो", "साथ", "के",
+    # Banglish & Bengali scaffolding
+    "ami", "amake", "amar", "tumi", "apni", "eta", "ota", "seta", "bujhte", "parini", "pari", "ni",
+    "parchina", "bujhini", "bujhlam", "bujhiye", "bujhao", "sohoj", "shohoj", "bhashay", "kore", "banglay",
+    "mane", "abar", "arekbar", "ektu", "dekhao", "keno", "kemon", "koro", "bolun", "udahoron",
+    "আমি", "আমাকে", "আমার", "তুমি", "আপনি", "এটা", "ওটা", "সেটা", "এটি", "বুঝতে", "পারিনি", "পারি", "নি",
+    "পারছি", "না", "বুঝিনি", "বোঝাও", "বুঝিয়ে", "বলো", "বলুন", "দাও", "সহজ", "করে", "ভাষায়", "আবার",
+    "আরেকবার", "একটু", "উদাহরণ", "সংক্ষেপে", "বিস্তারিত", "স্পষ্ট", "পরিষ্কার", "বাংলায়", "বাংলাতে", "হিন্দিতে", "ইংরেজিতে",
+})
+
+_STYLE_EXAMPLE_RE = re.compile(
+    r"(\b(?:example|examples|for\s+instance|illustrate|udaharan|misaal|udahoron)\b|उदाहरण|मिसाल|উদাহরণ)",
+    re.IGNORECASE | re.UNICODE,
+)
+_STYLE_SUMMARIZE_RE = re.compile(
+    r"(\b(?:summarize|summary|tldr|tl;dr|briefly|short\s+version|in\s+short|bullet\s+points)\b|संक्षेप|छोटे\s+में|সংক্ষেপে)",
+    re.IGNORECASE | re.UNICODE,
+)
+_STYLE_ELABORATE_RE = re.compile(
+    r"(\b(?:elaborate|more\s+detail|in\s+detail|explain\s+more|tell\s+me\s+more|go\s+deeper)\b|^\s*why\??\s*$|विस्तार|और\s+बता|বিস্তারিত|আরও\s+(?:বলো|বলুন|জানাও))",
     re.IGNORECASE | re.UNICODE,
 )
 
@@ -84,6 +165,117 @@ def _extract_framework_prefix(prior_question: str) -> str:
 
 def _norm_turn_text(text: str) -> str:
     return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text).strip()).lower()
+
+
+def _detect_clarification_style(
+    clean_query: str, requested_lang: SupportedLang | None
+) -> ClarificationStyle:
+    if _STYLE_EXAMPLE_RE.search(clean_query):
+        return "example"
+    if _STYLE_SUMMARIZE_RE.search(clean_query):
+        return "summarize"
+    if _STYLE_ELABORATE_RE.search(clean_query):
+        return "elaborate"
+    if requested_lang is not None and not re.search(
+        r"(don'?t understand|simple|simpler|explain|समझ|आसान|सरल|বুঝতে|সহজ|bujh|sohoj|samajh)",
+        clean_query,
+        re.IGNORECASE | re.UNICODE,
+    ):
+        return "translate"
+    return "simplify"
+
+
+def _non_meta_tokens(clean_query: str) -> list[str]:
+    stripped_codes = _CODE_TOKEN_RE.sub(" ", clean_query)
+    raw_tokens = re.findall(
+        r"[A-Za-z0-9\u0900-\u097F\u0980-\u09FF]+", stripped_codes.lower()
+    )
+    return [tok for tok in raw_tokens if len(tok) > 1 and tok not in _META_STOPWORDS]
+
+
+def analyze_clarification(
+    raw_query: str,
+    history_turns: list[HistoryTurn] | None = None,
+) -> ClarificationIntent:
+    """Detect meta-cognitive clarification / simplification / translation follow-ups.
+
+    Separates pure pedagogical instructions ("I don't understand it, explain it",
+    "मुझे समझ नहीं आया, आसान शब्दों में समझाओ", "ami bujhte parini, bujhiye bolo") from
+    the underlying document topic so dense/lexical search and cross-encoder reranking stay crisp.
+    """
+    clean = unicodedata.normalize("NFC", raw_query or "").strip()
+    if not clean or is_pure_greeting(clean):
+        return ClarificationIntent(is_clarification=False)
+
+    turns = history_turns or []
+    requested_lang = detect_explicit_language_request(clean)
+    has_meta_signal = bool(_META_CLARIFY_SIGNAL_RE.search(clean))
+    # Also treat explicit bare translation commands like "in Hindi please" / "Banglay" as meta when no topic words exist
+    non_meta = _non_meta_tokens(clean)
+    codes = list(dict.fromkeys(_CODE_TOKEN_RE.findall(clean)))
+
+    is_pure_meta = (has_meta_signal or requested_lang is not None) and len(non_meta) == 0 and len(codes) == 0
+    is_confused_with_code = bool(
+        re.search(
+            r"(don'?t\s+understand|didn'?t\s+understand|not\s+clear|unclear|confused|"
+            r"समझ\s*(?:में\s*)?नहीं|samajh\s*(?:me\s*)?(?:nahi|nhi)|বুঝতে\s+পার|bujhte\s+par)",
+            clean,
+            re.IGNORECASE | re.UNICODE,
+        )
+    ) and len(non_meta) <= 1
+
+    if not is_pure_meta and not is_confused_with_code:
+        return ClarificationIntent(is_clarification=False)
+
+    style = _detect_clarification_style(clean, requested_lang)
+    prior_prompts = _strict_prior_user_prompts(clean, turns)
+
+    # Walk backwards to find the most recent substantive user question (skipping prior meta turns)
+    topic_query: str | None = None
+    if codes and not is_pure_meta:
+        # Match prior prompt containing the same code if available for richer context
+        code_lower = {c.lower() for c in codes}
+        for prev in reversed(prior_prompts):
+            prev_codes = {c.lower() for c in _CODE_TOKEN_RE.findall(prev)}
+            if code_lower & prev_codes:
+                topic_query = prev
+                break
+        if topic_query is None:
+            topic_query = f"What does {' and '.join(codes)} require?"
+    else:
+        for idx in range(len(prior_prompts) - 1, -1, -1):
+            prev_clean = unicodedata.normalize("NFC", prior_prompts[idx]).strip()
+            if not prev_clean or is_pure_greeting(prev_clean):
+                continue
+            prev_non_meta = _non_meta_tokens(prev_clean)
+            prev_codes = _CODE_TOKEN_RE.findall(prev_clean)
+            if (_META_CLARIFY_SIGNAL_RE.search(prev_clean) or detect_explicit_language_request(prev_clean)) and not prev_non_meta and not prev_codes:
+                continue
+            # If the anchor turn itself was a contextual follow-up (e.g. "What about SC-7(5), and compare both?"),
+            # expand it against earlier turns so comparison targets aren't lost on Turn 3 clarification.
+            if idx > 0 and (_FOLLOWUP_PATTERNS.search(prev_clean) or _CMP_INTENT_RE.search(prev_clean)):
+                earlier_turns = [HistoryTurn(role="user", content=p) for p in prior_prompts[:idx]]
+                topic_query = _deterministic_rewrite(prev_clean, earlier_turns)
+            else:
+                topic_query = prev_clean
+            break
+
+    if topic_query is None:
+        return ClarificationIntent(
+            is_clarification=True,
+            style=style,
+            requested_lang=requested_lang,
+            topic_query=None,
+            needs_topic_prompt=True,
+        )
+
+    return ClarificationIntent(
+        is_clarification=True,
+        style=style,
+        requested_lang=requested_lang,
+        topic_query=topic_query,
+        needs_topic_prompt=False,
+    )
 
 
 def _strict_prior_user_prompts(raw_query: str, history_turns: list[HistoryTurn]) -> list[str]:
@@ -152,6 +344,16 @@ async def contextualize_query(
     never compounds; hybrid retrieval runs fresh against the rewritten standalone query.
     """
     nfc_raw = unicodedata.normalize("NFC", raw_query).strip()
+    clarify = analyze_clarification(nfc_raw, history_turns)
+    if clarify.is_clarification and clarify.topic_query:
+        logger.info(
+            "query_contextualized_clarification",
+            raw_query=nfc_raw,
+            rewritten_query=clarify.topic_query,
+            style=clarify.style,
+        )
+        return unicodedata.normalize("NFC", clarify.topic_query), True
+
     recent_user_turns = _strict_prior_user_prompts(nfc_raw, history_turns)[-4:]
     if not recent_user_turns or not needs_contextual_rewrite(nfc_raw, history_turns):
         return nfc_raw, False
