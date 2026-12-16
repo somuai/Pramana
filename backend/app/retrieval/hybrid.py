@@ -650,12 +650,12 @@ async def hybrid_retrieve(
             needle_tokens=needles,
         )
 
-    # Widen shortlist slightly so lexical GIN hits aren't starved by large 500-1000p PDFs
+    # Balance speed and multi-code recall without saturating CPU ONNX threads
     needs_wide_cap = len(needles) >= 2 or bool(parse_enhancement_needles(needles))
     if pipeline_mode == "optimized":
-        rerank_cap = 20 if needs_wide_cap else 14
+        rerank_cap = 14 if needs_wide_cap else 10
     else:
-        rerank_cap = 25 if needs_wide_cap else 20
+        rerank_cap = 22 if needs_wide_cap else 18
     fused = reciprocal_rank_fusion(
         dense_rows,
         lexical_rows,
@@ -671,15 +671,15 @@ async def hybrid_retrieve(
         continuations = await _fetch_boundary_continuations(pool, fused) if needles else {}
         rerank_texts: list[str] = []
         for c in fused:
-            text_for_ce = c.contextual_content
+            text_for_ce = c.contextual_content[:1000]
             matched_codes = _matched_needles_for_chunk(c, needles, family_map) if needles else []
             is_body = compute_stub_quality_multiplier(c.content, c.section_title) >= 0.99
             cont = continuations.get(c.chunk_id)
             if is_body and matched_codes and (family_map or cont):
                 code_header = f"[Catalog Control: {', '.join(matched_codes)}]\n"
-                tail_note = f"\n{cont}" if cont else ""
+                tail_note = f"\n{cont[:220]}" if cont else ""
                 text_for_ce = f"{code_header}{text_for_ce}{tail_note}"
-            rerank_texts.append(text_for_ce)
+            rerank_texts.append(text_for_ce[:1200])
 
         scores, r_batch, r_wait = await reranker.score_with_stats(
             retrieval_query,

@@ -312,12 +312,12 @@ export function RightEvidenceInspector({
                   </span>
                 </div>
 
-                <div className="flex items-center justify-between text-[11.5px] text-[#78716C]">
-                  <span className="truncate">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11.5px] text-[#78716C]">
+                  <span className="break-words">
                     {telemetry.provider} · {telemetry.model_id}
-                    {telemetry.routing_reason ? ` (${telemetry.routing_reason})` : ""}
+                    {telemetry.routing_reason ? ` · ${telemetry.routing_reason}` : ""}
                   </span>
-                  <span className="font-mono text-[11px] tabular-nums text-[#52525B]">
+                  <span className="shrink-0 font-mono text-[11px] tabular-nums text-[#52525B]">
                     v{telemetry.corpus_version} · {telemetry.detected_lang.toUpperCase()}
                   </span>
                 </div>

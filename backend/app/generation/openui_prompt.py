@@ -2,19 +2,42 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from app.retrieval.hybrid import RetrievedChunk
 
 _PROMPT_SPEC_PATH = Path(__file__).with_name("openui_system_prompt.txt")
-_BASE_OPENUI_SPEC_PROMPT = _PROMPT_SPEC_PATH.read_text(encoding="utf-8").strip()
+_RAW_SPEC_PROMPT = _PROMPT_SPEC_PATH.read_text(encoding="utf-8").strip()
+
+
+def _compact_openui_spec(raw: str) -> str:
+    """Keep CLI-generated signatures exact while removing verbose boilerplate for <2.3k-token prefixes."""
+    txt = re.sub(r"\(TextContent \| [^\n]+\)\[\]", "Component[]", raw)
+    txt = re.sub(
+        r"## Action — Button Behavior.*?(?=## (?:Hoisting|Examples))",
+        "## Actions\nUse `@OpenSource(\"doc_name\", page)` on `Button` to jump to Sources; `@ToAssistant(\"msg\")` sends follow-ups.\n\n",
+        txt,
+        flags=re.DOTALL,
+    )
+    txt = re.sub(
+        r"## Hoisting & Streaming \(CRITICAL\).*?(?=## Examples)",
+        "## Streaming\nEmit `root = Stack(...)` on line 1; forward-reference variables cleanly.\n\n",
+        txt,
+        flags=re.DOTALL,
+    )
+    txt = re.sub(r"## Final Verification.*?\Z", "", txt, flags=re.DOTALL)
+    return txt.strip()
+
+
+_BASE_OPENUI_SPEC_PROMPT = _compact_openui_spec(_RAW_SPEC_PROMPT)
 
 _PRAMANA_GROUNDING_ADDENDUM = """
 
 ### Pramana Grounding Rules
-1. Use ONLY verbatim facts/numbers from `[SOURCE i]`; respond in target language (`en`/`hi`/`bn`) starting line 1 with `root = Stack(...)` (zero code fences).
+1. NEVER invent numbers, dates, or facts; use ONLY verbatim evidence from `[SOURCE i]` in target language (`en`/`hi`/`bn`) starting line 1 with `root = Stack(...)` (no code fences).
 2. Cite claims inline as `[<doc_name>, p. <page_number>]` inside `MarkDownRenderer`, `TextContent`, or `Callout`. Never abbreviate filenames.
-3. For comparisons/SLAs/metrics: lead with `CardHeader` + concise `MarkDownRenderer` summary -> `SnippetCardBlock` (concise 1-3 word KPIs) -> `BarChart`/`LineChart` (only if 2+ real numbers exist) or `Table` / `Tabs` -> `@OpenSource` button + `FollowUpBlock`.
+3. For comparisons/SLAs/metrics: lead with `CardHeader` + concise `MarkDownRenderer` summary -> `Table` / `Tabs` (or `BarChart` if 2+ real numbers exist) -> `@OpenSource` button + `FollowUpBlock`.
 4. If evidence is insufficient, output `INSUFFICIENT_EVIDENCE` on line 1.
 """.rstrip()
 
@@ -28,7 +51,7 @@ _LANG_LABELS = {
 }
 
 
-_MAX_SOURCE_CONTEXT_CHARS = 7200
+_MAX_SOURCE_CONTEXT_CHARS = 3600
 
 
 def build_user_prompt(
