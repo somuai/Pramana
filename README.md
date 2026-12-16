@@ -1,4 +1,4 @@
-<p align="left">
+<p align="middle">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/pramana-horizontal-reversed.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./docs/brand/pramana-horizontal.svg" />
@@ -6,7 +6,7 @@
   </picture>
 </p>
 
-# Pramana 
+
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-1D4ED8.svg?style=flat-square)](./LICENSE)
 [![Python 3.12 · FastAPI](https://img.shields.io/badge/Python_3.12-FastAPI-18181B.svg?style=flat-square)](./backend)
