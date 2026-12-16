@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="t">
+  <title id="t">Pramana — Verified Knowledge Symbol</title>
+  <g id="symbol">
+    <path fill="#FFFFFF" d="M96.78 85.50 L73.68 45.50 L205.49 45.50 A104 104 0 0 1 226.96 85.50 Z"/>
+    <path fill="#FFFFFF" d="M166.06 101.50 L212.25 101.50 L146.35 215.65 A104 104 0 0 1 100.97 214.24 Z"/>
+    <path fill="#FFFFFF" d="M117.56 153.50 L94.47 193.50 L28.57 79.35 A104 104 0 0 1 52.47 40.76 Z"/>
+    <circle cx="126.8" cy="113.5" r="16" fill="#60A5FA"/>
+  </g>
+</svg>

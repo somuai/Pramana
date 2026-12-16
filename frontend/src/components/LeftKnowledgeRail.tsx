@@ -17,6 +17,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { PramanaLogo } from "@/components/PramanaLogo";
 import {
   Collapsible,
   CollapsibleIndicator,
@@ -200,19 +201,20 @@ export function LeftKnowledgeRail({
       {/* Calm Header: Wordmark + New Chat + Compact Upload Action */}
       <div className="px-3.5 pt-3.5 pb-2.5 space-y-2.5">
         <div className="flex items-center justify-between">
-          <div className="flex items-baseline gap-2">
+          <div className="flex items-center gap-2">
+            <PramanaLogo size={20} className="shrink-0" />
             <h1 className="font-editorial text-[21px] font-medium tracking-[-0.02em] text-[#18181B] leading-none">
               Pramana
             </h1>
             <span
-              className="font-mono text-[10.5px] tabular-nums text-[#78716C]"
+              className="font-mono text-[10.5px] tabular-nums text-[#78716C] pt-0.5"
               title="Active cache corpus version"
             >
               v{corpusVersion}
             </span>
             {health?.status === "healthy" && (
               <span
-                className="h-1.5 w-1.5 rounded-full bg-[#166534] self-center"
+                className="h-1.5 w-1.5 rounded-full bg-[#166534]"
                 title="Services healthy"
               />
             )}

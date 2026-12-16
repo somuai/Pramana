@@ -107,6 +107,20 @@ async def lifespan(app: FastAPI):
     if settings.auto_seed_corpus:
         await auto_seed_if_empty(pool, embedder, settings.seed_corpus_dir)
 
+    corpus_version = await get_corpus_version(pool)
+    from app.cli import format_banner
+
+    print(
+        format_banner(
+            subtitle=(
+                f"provider={llm_provider.provider_name} ({llm_provider.model_id}) · "
+                f"corpus=v{corpus_version} · {settings.embedding_dim}d"
+            ),
+            color=False,
+        ),
+        flush=True,
+    )
+
     try:
         yield
     finally:

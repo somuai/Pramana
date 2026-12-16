@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256"><title>Pramana</title><g transform="translate(-21.29 -30.49) scale(1.178)">
+  <title id="t">Pramana — Small Size Symbol</title>
+  <g id="symbol">
+    <path fill="#18181B" d="M92.91 78.00 L70.97 40.00 L209.56 40.00 A110 110 0 0 1 231.01 78.00 Z"/>
+    <path fill="#18181B" d="M172.59 100.00 L216.47 100.00 L147.17 220.02 A110 110 0 0 1 103.54 219.60 Z"/>
+    <path fill="#18181B" d="M113.70 158.00 L91.76 196.00 L22.46 75.98 A110 110 0 0 1 44.65 38.40 Z"/>
+    <circle cx="126.4" cy="112.0" r="18" fill="#1D4ED8"/>
+  </g>
+</g></svg>

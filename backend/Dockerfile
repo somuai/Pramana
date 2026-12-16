@@ -28,6 +28,9 @@ RUN pip install --no-cache-dir "botocore[crt]"
 
 COPY . /app
 
+RUN printf '#!/bin/sh\nPYTHONPATH=/app exec python3 -m app.cli "$@"\n' > /usr/local/bin/pramana \
+    && chmod +x /usr/local/bin/pramana
+
 EXPOSE 8000
 
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { ExecutionStepper } from "@/components/ExecutionStepper";
+import { PramanaLogo } from "@/components/PramanaLogo";
 import { EditorialTextReveal } from "@/components/motion/EditorialTextReveal";
 import { ExpandBadge } from "@/components/ui/expand-badge";
 import { Button } from "@/components/ui/primitives";
@@ -473,8 +474,9 @@ export function CenterEditorialCanvas({
       >
         <div className="mx-auto w-full min-w-0 max-w-[700px] space-y-10">
           {turns.length === 0 ? (
-            <div className="pt-10 space-y-6">
+            <div className="pt-8 space-y-6">
               <div className="space-y-2.5">
+                <PramanaLogo size={28} className="mb-3" />
                 <div className="font-ui flex flex-wrap items-center gap-2 text-[12px] text-[#78716C]">
                   <span className="inline-flex items-center gap-1.5">
                     <span className="h-1.5 w-1.5 rounded-full bg-[#166534]" />

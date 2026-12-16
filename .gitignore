@@ -27,3 +27,7 @@ frontend/.vite/
 .DS_Store
 data/uploads/
 data/real_pdfs/*.pdf
+
+# Agent Skills (local tooling bundles)
+.agents/
+skills-lock.json
