@@ -4,7 +4,8 @@
 **Environment:** CPU-only Docker Compose (`aarch64 / CPU (12 cores)`)  
 **Active LLM Provider:** `bedrock` (`us.amazon.nova-2-lite-v1:0`)  
 **Embedding / Rerank Models:** `intfloat/multilingual-e5-small` (`halfvec(384)`) + `jinaai/jina-reranker-v2-base-multilingual`  
-**Corpus Version:** `v107` (14 EN/HI/BN documents)
+**Corpus Version:** `v107` (14 EN/HI/BN documents)  
+**PoC Acceptance Scorecard:** See [`docs/POC_MEASUREMENT_REPORT.md`](./POC_MEASUREMENT_REPORT.md) for the complete 1-to-1 requirements, acceptance criteria, and deliverable matrix.
 
 ---
 

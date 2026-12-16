@@ -170,6 +170,7 @@ Pramana/
 - [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) — System topology, 6-stage evidence/voice funnel, and physical database ERD
 - [`docs/DECISIONS.md`](./docs/DECISIONS.md) — Architecture decision records and FinOps TCO (`pgvector` vs. OpenSearch Serverless)
 - [`docs/BENCHMARK_REPORT.md`](./docs/BENCHMARK_REPORT.md) — Full 10-user P50/P95/P99 latency, batching, cache, and cost telemetry
+- [`docs/POC_MEASUREMENT_REPORT.md`](./docs/POC_MEASUREMENT_REPORT.md) — 1-to-1 PoC requirements, acceptance scorecard, and deliverable checklist
 - [`docs/LIMITATIONS_AND_PRODUCTION.md`](./docs/LIMITATIONS_AND_PRODUCTION.md) — CPU constraints, model licensing (`BAAI/bge-reranker-v2-m3`), and Enterprise SOC 2 / GDPR / NIST AI RMF / OWASP LLM Top 10 audit
 - [`docs/brand/`](./docs/brand) — Official **Triad Aperture** SVG brand lockups (full-colour, small-size optical cut, light & reversed)
 
