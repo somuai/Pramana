@@ -81,3 +81,23 @@ export async function deleteSession(
   });
   return handleJson<{ deleted: boolean; id: string }>(res);
 }
+
+export async function synthesizeTtsSpeech(
+  text: string,
+  lang?: string,
+): Promise<{ voice: string; mime_type: string; audio_b64: string; clean_text: string }> {
+  const res = await fetch("/api/voice/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text,
+      lang: lang && ["en", "hi", "bn"].includes(lang) ? lang : "auto",
+    }),
+  });
+  return handleJson<{
+    voice: string;
+    mime_type: string;
+    audio_b64: string;
+    clean_text: string;
+  }>(res);
+}

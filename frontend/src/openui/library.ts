@@ -5,20 +5,29 @@ import {
   defineComponent,
   type ComponentGroup,
   type PromptOptions,
+  useTriggerAction,
 } from "@openuidev/react-lang";
+import {
+  CardHeader as OpenUICardHeader,
+  ListBlock as OpenUIListBlock,
+  ListItem as OpenUIListItem,
+} from "@openuidev/react-ui";
 import {
   openuiChatLibrary,
   openuiLibrary,
 } from "@openuidev/react-ui/genui-lib";
+import { ChevronRight } from "lucide-react";
 import { z } from "zod/v4";
 import { AbstentionCalloutComponent } from "./AbstentionCallout";
 import { useCitationContext } from "./citationContext";
-import { transformInlineCitationsToLinks } from "./citationEnhancer";
+import {
+  renderInlineCitationsAsNodes,
+  transformInlineCitationsToLinks,
+} from "./citationEnhancer";
 
 const {
   Stack,
   Card,
-  CardHeader,
   Table,
   Col,
   BarChart: BarChartComp,
@@ -30,7 +39,6 @@ const {
   AccordionItem,
   Button,
   Buttons,
-  ListBlock,
   ListItem,
   SnippetCardBlock,
   SnippetCardItem,
@@ -45,6 +53,8 @@ const { FollowUpBlock, FollowUpItem } = openuiChatLibrary.components;
 const BaseMarkDownRenderer = openuiLibrary.components.MarkDownRenderer;
 const BaseTextContent = openuiLibrary.components.TextContent;
 const BaseCallout = openuiLibrary.components.Callout;
+const BaseCardHeader = openuiLibrary.components.CardHeader;
+const BaseListBlock = openuiLibrary.components.ListBlock;
 
 /**
  * Custom OpenUI action allowing interactive buttons or source affordances inside
@@ -117,16 +127,95 @@ const PramanaCallout = defineComponent({
   props: BaseCallout.props,
   description: BaseCallout.description,
   component: (renderProps) => {
-    const { citations } = useCitationContext();
+    const { citations, onCitationClick } = useCitationContext();
     const rawDesc =
       renderProps.props?.description == null
         ? ""
         : String(renderProps.props.description);
-    const enrichedDesc = transformInlineCitationsToLinks(rawDesc, citations);
+    const enrichedNodes = renderInlineCitationsAsNodes(
+      rawDesc,
+      citations,
+      onCitationClick,
+    );
     const BaseComp = BaseCallout.component;
     return React.createElement(BaseComp, {
       ...renderProps,
-      props: { ...renderProps.props, description: enrichedDesc },
+      props: { ...renderProps.props, description: enrichedNodes },
+    });
+  },
+});
+
+const PramanaCardHeader = defineComponent({
+  name: "CardHeader",
+  props: BaseCardHeader.props,
+  description: BaseCardHeader.description,
+  component: ({ props }) => {
+    const { citations, onCitationClick } = useCitationContext();
+    const rawSub = props?.subtitle == null ? undefined : String(props.subtitle);
+    const enrichedSub = rawSub
+      ? renderInlineCitationsAsNodes(rawSub, citations, onCitationClick)
+      : undefined;
+    return React.createElement(OpenUICardHeader, {
+      title: props?.title,
+      subtitle: enrichedSub,
+    });
+  },
+});
+
+const PramanaListBlock = defineComponent({
+  name: "ListBlock",
+  props: BaseListBlock.props,
+  description: BaseListBlock.description,
+  component: ({ props }) => {
+    const triggerAction = useTriggerAction();
+    const { citations, onCitationClick } = useCitationContext();
+    const items = (props?.items ?? []) as Array<{
+      props?: {
+        title?: unknown;
+        subtitle?: unknown;
+        image?: { src?: string; alt: string };
+        actionLabel?: unknown;
+        action?: unknown;
+      };
+    }>;
+    const variant = (props?.variant ?? "number") as "number" | "image";
+    const size = (props?.size ?? "default") as "default" | "small";
+    const listHasSubtitle = items.some((item) => Boolean(item?.props?.subtitle));
+
+    const itemElements = items.map((item, index) => {
+      const title = String(item?.props?.title ?? "");
+      const rawSubtitle =
+        item?.props?.subtitle == null ? undefined : String(item.props.subtitle);
+      const subtitle = rawSubtitle
+        ? renderInlineCitationsAsNodes(rawSubtitle, citations, onCitationClick)
+        : undefined;
+      const actionLabel =
+        item?.props?.actionLabel == null
+          ? undefined
+          : String(item.props.actionLabel);
+      const action = item?.props?.action;
+      const hasAction = Boolean(action);
+      const handleClick = hasAction
+        ? () => triggerAction(title, undefined, action as never)
+        : undefined;
+      return React.createElement(OpenUIListItem, {
+        key: index,
+        title,
+        subtitle,
+        listHasSubtitle,
+        image: variant === "image" ? item?.props?.image : undefined,
+        actionLabel: hasAction ? actionLabel : undefined,
+        actionIcon: hasAction
+          ? React.createElement(ChevronRight, { size: 16 })
+          : undefined,
+        onClick: handleClick,
+      });
+    });
+
+    return React.createElement(OpenUIListBlock, {
+      variant,
+      size,
+      children: itemElements,
     });
   },
 });
@@ -176,7 +265,7 @@ export const library = createLibrary({
   components: [
     Stack,
     Card,
-    CardHeader,
+    PramanaCardHeader,
     PramanaMarkDownRenderer,
     PramanaTextContent,
     PramanaCallout,
@@ -189,7 +278,7 @@ export const library = createLibrary({
     TabItem,
     Accordion,
     AccordionItem,
-    ListBlock,
+    PramanaListBlock,
     ListItem,
     Button,
     Buttons,
@@ -230,9 +319,19 @@ reqTbl = Table([Col("Control", ["SC-7(4)", "SC-7(5)"]), Col("Mandate", ["Managed
 diffMd = MarkDownRenderer("- **SC-7(4)** requires traffic flow policies for external telecom [NIST.SP.800-53r5.pdf, p. 325].\n- **SC-7(5)** denies by default and permits by exception [NIST.SP.800-53r5.pdf, p. 325].")
 inspectBtn = Button("Inspect Source p. 325", @OpenSource("NIST.SP.800-53r5.pdf", 325), "secondary")
 followUps = FollowUpBlock([FollowUpItem("What exceptions are permitted under SC-7(5)?")])`,
+    `Example 3 — Single Policy / Control Brief (Inverted Pyramid, Zero Text-Walls):
+root = Stack([header, verdict, specs, rules, details, inspectBtn, followUps])
+header = CardHeader("SC-7(4) External Telecommunications", "Boundary protection baseline [NIST.SP.800-53r5.pdf, p. 325]")
+verdict = Callout("info", "Bottom Line", "Organizations must route all external telecommunications through a managed interface enforcing explicit traffic flow policies.")
+specs = SnippetCardBlock([SnippetCardItem("s1", IconText(Icon("shield-check", "security"), "neutral", "m", "Interface", "Managed", false, "horizontal"), BoldText("text", "Mandatory")), SnippetCardItem("s2", IconText(Icon("activity", "general"), "neutral", "m", "Exceptions", "Documented", false, "horizontal"), BoldText("text", "Reviewed"))])
+rules = ListBlock([ListItem("Managed Interface", "Route every external telecom connection through a monitored boundary."), ListItem("Traffic Flow Policy", "Apply explicit allow/deny rules on each managed interface [NIST.SP.800-53r5.pdf, p. 325].")])
+details = Accordion([AccordionItem("d1", "Implementation Notes & Rationale", [MarkDownRenderer("- **Scope:** Applies to voice, data, and external carrier links [NIST.SP.800-53r5.pdf, p. 325].")])])
+inspectBtn = Button("Inspect Source p. 325", @OpenSource("NIST.SP.800-53r5.pdf", 325), "secondary")
+followUps = FollowUpBlock([FollowUpItem("Explain SC-7(4) with an example"), FollowUpItem("Compare SC-7(4) with SC-7(5)")])`,
   ],
   additionalRules: [
     "NEVER invent numbers, dates, or facts. Every datum MUST come verbatim from [SOURCE N] and cite `[<doc_name>, p. X]` inline.",
+    "NEVER write paragraphs longer than 2 sentences inside MarkDownRenderer. Prefer Callout (verdict), SnippetCardBlock (metrics), ListBlock (rules), Tabs/Table (comparisons), and Accordion (details).",
     "Only emit `BarChart` or `LineChart` when 2+ real numeric data points exist in `[SOURCE N]`.",
     "Keep `SnippetCardItem` titles/values short (1-3 words) and keep Table `Col` arrays equal length.",
     "`TextContent` `size` accepts `small` | `default` | `large` | `small-heavy` | `large-heavy`.",

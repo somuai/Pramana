@@ -1,6 +1,6 @@
 import * as React from "react";
 import { createTheme, ThemeProvider } from "@openuidev/react-ui";
-import { MotionConfig } from "motion/react";
+import { AnimatePresence, MotionConfig, motion } from "motion/react";
 import { CenterEditorialCanvas } from "@/components/CenterEditorialCanvas";
 import { DocumentViewerDrawer } from "@/components/DocumentViewerDrawer";
 import { LeftKnowledgeRail } from "@/components/LeftKnowledgeRail";
@@ -17,11 +17,14 @@ import {
   fetchHealth,
   fetchSessionDetail,
   fetchSessions,
+  synthesizeTtsSpeech,
   uploadDocuments,
 } from "@/lib/api";
+import { EASE_OUT } from "@/lib/core-motion";
 import { normalizeDocName } from "@/lib/utils";
 import type {
   ChatSessionSummary,
+  ConversationTurn,
   DocumentItem,
   HealthResponse,
   ModelPreference,
@@ -367,6 +370,40 @@ export function App() {
     }
   };
 
+  const scopedDocuments = React.useMemo(
+    () => documents.filter((d) => selectedDocIds.includes(d.id)),
+    [documents, selectedDocIds],
+  );
+
+  const handleOpenSourcesForTurn = (turnId: string) => {
+    setSelectedTurnId(turnId);
+    setInspectorTab("evidence");
+    setInspectorOpen(true);
+  };
+
+  const handleSpeakTurn = async (turn: ConversationTurn) => {
+    const text = turn.openuiText.trim();
+    if (!text) return;
+    voice.stop();
+    voice.resetQueue();
+    try {
+      const tts = await synthesizeTtsSpeech(
+        text,
+        turn.telemetry?.detected_lang ?? (lang === "auto" ? undefined : lang),
+      );
+      if (tts.audio_b64) {
+        voice.enqueueChunk({
+          seq: 0,
+          mime_type: tts.mime_type,
+          data_b64: tts.audio_b64,
+          clause_text: tts.clean_text || "Speaking response...",
+        });
+      }
+    } catch {
+      // Ignore transient TTS failure cleanly
+    }
+  };
+
   return (
     <ThemeProvider mode="light" lightTheme={pramanaLightTheme}>
       <MotionConfig reducedMotion="user">
@@ -411,14 +448,19 @@ export function App() {
             pipelineMode={pipelineMode}
             modelPreference={modelPreference}
             voiceEnabled={voiceEnabled}
-            scopedDocCount={selectedDocIds.length}
+            scopedDocuments={scopedDocuments}
+            totalDocCount={documents.length}
             inspectorOpen={inspectorOpen}
             onToggleInspector={() => setInspectorOpen((prev) => !prev)}
+            onOpenSourcesForTurn={handleOpenSourcesForTurn}
+            onToggleDocFilter={handleToggleDocFilter}
+            onClearDocFilter={() => setSelectedDocIds([])}
             onChangeLang={setLang}
             onChangePipelineMode={setPipelineMode}
             onChangeModelPreference={setModelPreference}
             onToggleVoiceEnabled={() => setVoiceEnabled((v) => !v)}
             onSendQuery={handleSendQuery}
+            onSpeakTurn={(turn) => void handleSpeakTurn(turn)}
             onStartRecording={handleStartRecording}
             onStopAndSendRecording={() => void handleStopAndSendRecording()}
             onBargeIn={handleBargeIn}
@@ -432,18 +474,29 @@ export function App() {
             onClearTurns={handleNewChat}
           />
 
-          {inspectorOpen && (
-            <RightEvidenceInspector
-              citations={inspectedTurn?.citations ?? []}
-              telemetry={inspectedTurn?.telemetry ?? null}
-              activeTab={inspectorTab}
-              activeChunkId={activeChunkId}
-              onTabChange={setInspectorTab}
-              onSelectChunk={(chunkId) => setActiveChunkId(chunkId)}
-              onOpenDocumentPage={handleOpenDocumentByRef}
-              onClose={() => setInspectorOpen(false)}
-            />
-          )}
+          <AnimatePresence initial={false}>
+            {inspectorOpen && (
+              <motion.div
+                key="right-inspector-drawer"
+                initial={{ opacity: 0, x: 18 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 18 }}
+                transition={{ duration: 0.18, ease: EASE_OUT }}
+                className="h-full shrink-0"
+              >
+                <RightEvidenceInspector
+                  citations={inspectedTurn?.citations ?? []}
+                  telemetry={inspectedTurn?.telemetry ?? null}
+                  activeTab={inspectorTab}
+                  activeChunkId={activeChunkId}
+                  onTabChange={setInspectorTab}
+                  onSelectChunk={(chunkId) => setActiveChunkId(chunkId)}
+                  onOpenDocumentPage={handleOpenDocumentByRef}
+                  onClose={() => setInspectorOpen(false)}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
 
           <DocumentViewerDrawer
             document={viewerDoc}

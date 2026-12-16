@@ -166,14 +166,175 @@
   font-weight: 500;
 }
 
+.pramana-openui-canvas .openui-table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.pramana-openui-canvas .openui-table tbody tr:hover td {
+  background-color: #faf9f7;
+}
+
 .pramana-openui-canvas .openui-tabs-container {
   border-color: #e6e4df;
 }
 
-.pramana-openui-canvas .openui-markdown-renderer {
-  font-size: 15px;
-  line-height: 1.66;
+.pramana-openui-canvas .openui-tabs {
+  gap: 10px;
+}
+
+.pramana-openui-canvas .openui-tabs-list-container {
+  border-bottom: none;
+}
+
+.pramana-openui-canvas .openui-tabs-list {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid #e6e4df;
+  background-color: #f7f6f3;
+}
+
+.pramana-openui-canvas .openui-tabs-trigger {
+  border-radius: 7px;
+  padding: 5px 11px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #52525b;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+
+.pramana-openui-canvas .openui-tabs-trigger[data-state="active"],
+.pramana-openui-canvas .openui-tabs-trigger[aria-selected="true"] {
+  background-color: #ffffff;
   color: #18181b;
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.05);
+}
+
+.pramana-openui-canvas .openui-tabs-indicator {
+  display: none;
+}
+
+/* Inverted Pyramid Level 1: Executive Bottom-Line Callout */
+.pramana-openui-canvas .openui-text-callout {
+  border: 1px solid #e6e4df;
+  border-left: 3px solid #1d4ed8;
+  border-radius: 10px;
+  background-color: #faf9f7;
+  padding: 12px 14px;
+}
+
+.pramana-openui-canvas .openui-text-callout-warning {
+  border-left-color: #b45309;
+  background-color: #fffbeb;
+  border-color: #fde68a;
+}
+
+.pramana-openui-canvas .openui-text-callout-success {
+  border-left-color: #166534;
+  background-color: #f0fdf4;
+}
+
+.pramana-openui-canvas .openui-text-callout-content-title {
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: #18181b;
+}
+
+.pramana-openui-canvas .openui-text-callout-content-description {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #52525b;
+}
+
+/* Scannable Rule Cards (ListBlock / ListItem) */
+.pramana-openui-canvas .openui-list-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pramana-openui-canvas .openui-list-item-wrapper {
+  border: 1px solid #e6e4df;
+  border-radius: 10px;
+  background-color: #ffffff;
+  padding: 10px 12px;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.pramana-openui-canvas .openui-list-item-wrapper:hover {
+  border-color: #d6d3cc;
+  background-color: #faf9f7;
+}
+
+.pramana-openui-canvas .openui-list-item-indicator-number {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+  font-weight: 600;
+  font-size: 11px;
+}
+
+.pramana-openui-canvas .openui-list-item-title {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #18181b;
+}
+
+.pramana-openui-canvas .openui-list-item-subtitle {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #52525b;
+}
+
+/* Progressive Disclosure Accordions */
+.pramana-openui-canvas .openui-accordion {
+  border: 1px solid #e6e4df;
+  border-radius: 12px;
+  background-color: #ffffff;
+  overflow: hidden;
+}
+
+.pramana-openui-canvas .openui-accordion-item + .openui-accordion-item {
+  border-top: 1px solid #e6e4df;
+}
+
+.pramana-openui-canvas .openui-accordion-trigger {
+  padding: 11px 14px;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #18181b;
+  transition: background-color 140ms ease;
+}
+
+.pramana-openui-canvas .openui-accordion-trigger:hover {
+  background-color: #faf9f7;
+}
+
+.pramana-openui-canvas .openui-accordion-content {
+  padding: 0 14px 12px;
+}
+
+.pramana-openui-canvas .openui-markdown-renderer {
+  font-size: 14.5px;
+  line-height: 1.64;
+  color: #18181b;
+}
+
+.pramana-openui-canvas .openui-markdown-renderer strong {
+  font-weight: 600;
+  color: #18181b;
+}
+
+.pramana-openui-canvas .openui-markdown-renderer ul,
+.pramana-openui-canvas .openui-markdown-renderer ol {
+  margin-top: 6px;
+  margin-bottom: 6px;
+  padding-left: 18px;
+}
+
+.pramana-openui-canvas .openui-markdown-renderer li + li {
+  margin-top: 5px;
 }
 
 .pramana-openui-canvas .openui-card-header-title {
@@ -187,6 +348,7 @@
   font-size: 13.5px;
 }
 
+.pramana-openui-canvas .openui-button-base-secondary,
 .pramana-openui-canvas .openui-button-secondary,
 .pramana-openui-canvas .openui-followup-item {
   border-color: #e6e4df;
@@ -194,6 +356,13 @@
   transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
 }
 
+.pramana-openui-canvas .openui-button-base-secondary,
+.pramana-openui-canvas .openui-button-secondary {
+  width: fit-content;
+  align-self: flex-start;
+}
+
+.pramana-openui-canvas .openui-button-base-secondary:hover,
 .pramana-openui-canvas .openui-button-secondary:hover,
 .pramana-openui-canvas .openui-followup-item:hover {
   border-color: #d6d3cc;
@@ -201,11 +370,13 @@
   color: #1d4ed8;
 }
 
-.pramana-openui-canvas a[href^="#pramana-cite/"] {
+.pramana-openui-canvas a[href^="#pramana-cite/"],
+.pramana-openui-canvas .pramana-inline-cite-pill {
   display: inline-flex;
   align-items: center;
   margin: 0 2px;
   padding: 0 5px;
+  border: none;
   border-radius: 4px;
   background-color: #eff6ff;
   color: #1d4ed8 !important;
@@ -214,10 +385,12 @@
   line-height: 1.5;
   text-decoration: none !important;
   vertical-align: baseline;
+  cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
-.pramana-openui-canvas a[href^="#pramana-cite/"]:hover {
+.pramana-openui-canvas a[href^="#pramana-cite/"]:hover,
+.pramana-openui-canvas .pramana-inline-cite-pill:hover {
   background-color: #dbeafe;
   color: #1e40af !important;
 }

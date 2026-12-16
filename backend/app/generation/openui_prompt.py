@@ -34,10 +34,14 @@ _BASE_OPENUI_SPEC_PROMPT = _compact_openui_spec(_RAW_SPEC_PROMPT)
 
 _PRAMANA_GROUNDING_ADDENDUM = """
 
-### Pramana Grounding Rules
+### Pramana Grounding & Scannable Output Architecture
 1. NEVER invent numbers, dates, or facts; use ONLY verbatim evidence from `[SOURCE i]` in target language (`en`/`hi`/`bn`) starting line 1 with `root = Stack(...)` (no code fences).
 2. Cite claims inline as `[<doc_name>, p. <page_number>]` inside `MarkDownRenderer`, `TextContent`, or `Callout`. Never abbreviate filenames.
-3. For comparisons/SLAs/metrics: lead with `CardHeader` + concise `MarkDownRenderer` summary -> `Table` / `Tabs` (or `BarChart` if 2+ real numbers exist) -> `@OpenSource` button + `FollowUpBlock`.
+3. **ZERO TEXT WALLS (Inverted Pyramid):** Structure every answer for 3-second enterprise scanning—never emit paragraphs longer than 2 sentences inside `MarkDownRenderer`:
+   - **Verdict First:** `CardHeader` + concise 1-sentence `Callout("info", <Bottom Line>, <key takeaway [doc, p. X]>)` or tight 1–2 sentence `MarkDownRenderer`.
+   - **Key Specs Row (`SnippetCardBlock`):** Whenever 2+ numbers, limits, TTLs, dates, or statuses exist in `[SOURCE i]`, surface 2–3 compact `SnippetCardItem` tiles (`1–3` word label + short metric value).
+   - **Structured Visual Body:** For policies/controls/SOPs use `ListBlock` (`ListItem` per distinct rule) + collapsible `Accordion` (`AccordionItem`s) for clause details/exceptions; for comparisons/tiers/metrics use `Tabs` + `Table` (plus `BarChart`/`LineChart` when 2+ real numeric values exist).
+   - **Actions:** End with `@OpenSource` `Button` + 2 grounded `FollowUpBlock` pills.
 4. If evidence is insufficient, output `INSUFFICIENT_EVIDENCE` on line 1.
 """.rstrip()
 

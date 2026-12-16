@@ -2,6 +2,7 @@ import * as React from "react";
 import { useAutoAnimate } from "@formkit/auto-animate/react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
+import { motion } from "motion/react";
 import {
   CheckSquare,
   FileText,
@@ -10,9 +11,11 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  Search,
   Square,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import {
   Collapsible,
@@ -20,6 +23,7 @@ import {
   CollapsiblePanel,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible";
+import { SPRING_LAYOUT } from "@/lib/core-motion";
 import { formatDocTitle } from "@/lib/formatDocTitle";
 import { cn } from "@/lib/utils";
 import type {
@@ -85,11 +89,30 @@ export function LeftKnowledgeRail({
 }: LeftKnowledgeRailProps) {
   const [isDragging, setIsDragging] = React.useState(false);
   const [activeIngestStep, setActiveIngestStep] = React.useState<number>(-1);
+  const [railFilter, setRailFilter] = React.useState("");
   const [historyOpen, setHistoryOpen] = React.useState(true);
   const [docsOpen, setDocsOpen] = React.useState(true);
   const fileInputRef = React.useRef<HTMLInputElement | null>(null);
   const stepperRef = React.useRef<HTMLDivElement | null>(null);
   const [docListRef] = useAutoAnimate<HTMLDivElement>({ duration: 160 });
+
+  const normalizedFilter = railFilter.trim().toLowerCase();
+  const filteredSessions = React.useMemo(() => {
+    if (!normalizedFilter) return sessions.slice(0, 12);
+    return sessions
+      .filter((s) => s.title.toLowerCase().includes(normalizedFilter))
+      .slice(0, 12);
+  }, [sessions, normalizedFilter]);
+
+  const filteredDocuments = React.useMemo(() => {
+    if (!normalizedFilter) return documents;
+    return documents.filter(
+      (d) =>
+        d.filename.toLowerCase().includes(normalizedFilter) ||
+        formatDocTitle(d.filename).toLowerCase().includes(normalizedFilter) ||
+        d.language.toLowerCase().includes(normalizedFilter),
+    );
+  }, [documents, normalizedFilter]);
 
   React.useEffect(() => {
     if (!isUploading) {
@@ -289,39 +312,74 @@ export function LeftKnowledgeRail({
         )}
       </div>
 
-      {/* Scrollable Navigation: Recent Chats + Knowledge Base */}
+      {/* Scrollable Navigation: Quick Filter + Recent Chats + Knowledge Base */}
       <div className="flex-1 overflow-y-auto px-2 pb-3 space-y-3">
+        <div className="px-1">
+          <div className="relative flex items-center">
+            <Search className="pointer-events-none absolute left-2.5 h-3 w-3 text-[#78716C]" />
+            <input
+              type="text"
+              value={railFilter}
+              onChange={(e) => setRailFilter(e.target.value)}
+              placeholder="Filter docs & chats..."
+              aria-label="Filter documents and chat history"
+              className="font-ui h-7 w-full rounded-lg border border-[#E6E4DF] bg-white/80 pl-7 pr-6 text-[11.5px] text-[#18181B] placeholder:text-[#78716C] focus:border-[#1D4ED8] focus:bg-white focus:outline-none transition-colors"
+            />
+            {railFilter && (
+              <button
+                type="button"
+                onClick={() => setRailFilter("")}
+                aria-label="Clear filter"
+                className="absolute right-1.5 flex h-4 w-4 items-center justify-center rounded text-[#78716C] hover:text-[#18181B] cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+
         {/* Recent Chats History Section */}
         <Collapsible open={historyOpen} onOpenChange={setHistoryOpen}>
           <CollapsibleTrigger className="w-full px-2 py-1 text-[11.5px] font-medium text-[#78716C] hover:bg-transparent hover:text-[#18181B]">
             <History className="h-3 w-3 shrink-0" />
-            <span className="flex-1">Recent Chats ({sessions.length})</span>
+            <span className="flex-1">
+              Recent Chats ({normalizedFilter ? `${filteredSessions.length}/${sessions.length}` : sessions.length})
+            </span>
             <CollapsibleIndicator />
           </CollapsibleTrigger>
 
           <CollapsiblePanel>
             <div className="mt-0.5 space-y-0.5">
-              {sessions.length === 0 ? (
+              {filteredSessions.length === 0 ? (
                 <p className="px-2.5 py-1.5 text-[11.5px] text-[#78716C]">
-                  Your conversations appear here
+                  {normalizedFilter
+                    ? "No matching conversations"
+                    : "Your conversations appear here"}
                 </p>
               ) : (
-                sessions.slice(0, 12).map((sess) => {
+                filteredSessions.map((sess) => {
                   const isCurrent = sess.id === activeSessionId;
                   return (
                     <div
                       key={sess.id}
                       className={cn(
-                        "group flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] transition-colors",
+                        "group relative flex items-center gap-1.5 rounded-md px-2 py-1.5 text-[12px] transition-colors",
                         isCurrent
                           ? "bg-[#EFF6FF] text-[#1D4ED8] font-medium"
                           : "text-[#52525B] hover:bg-white hover:text-[#18181B]",
                       )}
                     >
+                      {isCurrent && (
+                        <motion.span
+                          layoutId="active-session-spine"
+                          transition={SPRING_LAYOUT}
+                          className="absolute left-0 top-1.5 bottom-1.5 w-[2.5px] rounded-r-full bg-[#1D4ED8]"
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() => onSelectSession(sess.id)}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
+                        className="flex min-w-0 flex-1 items-center gap-1.5 pl-0.5 text-left cursor-pointer"
                       >
                         <MessageSquare className="h-3 w-3 shrink-0 opacity-65" />
                         <span className="truncate">{sess.title}</span>
@@ -348,7 +406,9 @@ export function LeftKnowledgeRail({
           <div className="flex items-center justify-between pr-1">
             <CollapsibleTrigger className="w-full px-2 py-1 text-[11.5px] font-medium text-[#78716C] hover:bg-transparent hover:text-[#18181B]">
               <FileText className="h-3 w-3 shrink-0" />
-              <span className="flex-1">Knowledge Base ({documents.length})</span>
+              <span className="flex-1">
+                Knowledge Base ({normalizedFilter ? `${filteredDocuments.length}/${documents.length}` : documents.length})
+              </span>
               <CollapsibleIndicator />
             </CollapsibleTrigger>
             {selectedDocIds.length > 0 && (
@@ -364,12 +424,16 @@ export function LeftKnowledgeRail({
 
           <CollapsiblePanel>
             <div ref={docListRef} className="mt-0.5 space-y-0.5">
-              {documents.length === 0 ? (
+              {filteredDocuments.length === 0 ? (
                 <p className="px-2.5 py-2 text-[11.5px] text-[#78716C]">
-                  {isLoadingDocs ? "Loading sources..." : "Drop a PDF or TXT anywhere"}
+                  {isLoadingDocs
+                    ? "Loading sources..."
+                    : normalizedFilter
+                      ? "No matching documents"
+                      : "Drop a PDF or TXT anywhere"}
                 </p>
               ) : (
-                documents.map((doc) => {
+                filteredDocuments.map((doc) => {
                   const langLabel =
                     LANG_LABEL_MAP[doc.language?.toLowerCase()] ??
                     (doc.language || "EN").toUpperCase();
@@ -448,6 +512,10 @@ export function LeftKnowledgeRail({
             </div>
           </CollapsiblePanel>
         </Collapsible>
+      </div>
+
+      <div className="border-t border-[#E6E4DF]/70 px-3 py-2 text-[10.5px] text-[#78716C]">
+        Click a title to view PDF · Check to scope
       </div>
     </aside>
   );

@@ -1,3 +1,4 @@
+import * as React from "react";
 import type { CitationChunk } from "../types/pramana";
 
 const INLINE_CITATION_RE = /\[([^,\[\]\n]+),\s*p\.\s*(\d+)\]/gi;
@@ -65,4 +66,59 @@ export function parsePramanaCiteHref(
       pageNumber,
     };
   }
+}
+
+/**
+ * Render `[doc_name, p. X]` citations inside plain-text OpenUI props (like Callout)
+ * as interactive cobalt pill buttons instead of leaking raw Markdown links.
+ */
+export function renderInlineCitationsAsNodes(
+  text: string,
+  citations: CitationChunk[],
+  onCitationClick?: (docName: string, pageNumber: number) => void,
+): React.ReactNode {
+  if (!text || !text.includes("p.")) return text;
+  const slotMap = buildCitationSlotMap(citations);
+  const re = new RegExp(INLINE_CITATION_RE.source, "gi");
+  const nodes: React.ReactNode[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let keyIdx = 0;
+
+  while ((match = re.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push(text.slice(lastIndex, match.index));
+    }
+    const docName = String(match[1]).trim();
+    const pageNumber = Number(match[2]);
+    if (!docName || !Number.isFinite(pageNumber) || pageNumber <= 0) {
+      nodes.push(match[0]);
+    } else {
+      const slot = slotMap.get(`${docName}::${pageNumber}`);
+      const label = slot ? `${slot}` : `p. ${pageNumber}`;
+      nodes.push(
+        React.createElement(
+          "button",
+          {
+            key: `cite-${keyIdx++}`,
+            type: "button",
+            title: `${docName} · Page ${pageNumber}`,
+            className: "pramana-inline-cite-pill",
+            onClick: (e: React.MouseEvent) => {
+              e.stopPropagation();
+              onCitationClick?.(docName, pageNumber);
+            },
+          },
+          label,
+        ),
+      );
+    }
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (nodes.length === 0) return text;
+  if (lastIndex < text.length) {
+    nodes.push(text.slice(lastIndex));
+  }
+  return nodes;
 }

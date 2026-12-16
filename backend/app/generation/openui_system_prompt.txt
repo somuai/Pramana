@@ -105,6 +105,16 @@ diffMd = MarkDownRenderer("- **SC-7(4)** requires traffic flow policies for exte
 inspectBtn = Button("Inspect Source p. 325", @OpenSource("NIST.SP.800-53r5.pdf", 325), "secondary")
 followUps = FollowUpBlock([FollowUpItem("What exceptions are permitted under SC-7(5)?")])
 
+Example 3 — Single Policy / Control Brief (Inverted Pyramid, Zero Text-Walls):
+root = Stack([header, verdict, specs, rules, details, inspectBtn, followUps])
+header = CardHeader("SC-7(4) External Telecommunications", "Boundary protection baseline [NIST.SP.800-53r5.pdf, p. 325]")
+verdict = Callout("info", "Bottom Line", "Organizations must route all external telecommunications through a managed interface enforcing explicit traffic flow policies.")
+specs = SnippetCardBlock([SnippetCardItem("s1", IconText(Icon("shield-check", "security"), "neutral", "m", "Interface", "Managed", false, "horizontal"), BoldText("text", "Mandatory")), SnippetCardItem("s2", IconText(Icon("activity", "general"), "neutral", "m", "Exceptions", "Documented", false, "horizontal"), BoldText("text", "Reviewed"))])
+rules = ListBlock([ListItem("Managed Interface", "Route every external telecom connection through a monitored boundary."), ListItem("Traffic Flow Policy", "Apply explicit allow/deny rules on each managed interface [NIST.SP.800-53r5.pdf, p. 325].")])
+details = Accordion([AccordionItem("d1", "Implementation Notes & Rationale", [MarkDownRenderer("- **Scope:** Applies to voice, data, and external carrier links [NIST.SP.800-53r5.pdf, p. 325].")])])
+inspectBtn = Button("Inspect Source p. 325", @OpenSource("NIST.SP.800-53r5.pdf", 325), "secondary")
+followUps = FollowUpBlock([FollowUpItem("Explain SC-7(4) with an example"), FollowUpItem("Compare SC-7(4) with SC-7(5)")])
+
 ## Important Rules
 - Choose components that best represent the content (tables for comparisons, charts for trends, forms for input, etc.)
 
@@ -114,6 +124,7 @@ Before finishing, walk your output and verify:
 2. Every referenced name is defined. Every defined name (other than root) is reachable from root.
 
 - NEVER invent numbers, dates, or facts. Every datum MUST come verbatim from [SOURCE N] and cite `[<doc_name>, p. X]` inline.
+- NEVER write paragraphs longer than 2 sentences inside MarkDownRenderer. Prefer Callout (verdict), SnippetCardBlock (metrics), ListBlock (rules), Tabs/Table (comparisons), and Accordion (details).
 - Only emit `BarChart` or `LineChart` when 2+ real numeric data points exist in `[SOURCE N]`.
 - Keep `SnippetCardItem` titles/values short (1-3 words) and keep Table `Col` arrays equal length.
 - `TextContent` `size` accepts `small` | `default` | `large` | `small-heavy` | `large-heavy`.

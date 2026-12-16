@@ -491,20 +491,43 @@ class MockProvider(BaseLLMProvider):
             prose_sentences.append(f"{excerpt} [{src['doc_name']}, p. {src['page']}]")
 
         prose_text = " ".join(prose_sentences)
+        title = top_sources[0]["section"]
+        lead_sentence = prose_sentences[0] if prose_sentences else ""
         if clarify_style:
             prefixes = {
                 "en": "In plain words: ",
                 "hi": "सरल शब्दों में: ",
                 "bn": "সহজ ভাষায়: ",
             }
-            prose_text = f"{prefixes.get(lang, prefixes['en'])}{prose_text}"
-        title = top_sources[0]["section"]
+            lead_sentence = f"{prefixes.get(lang, prefixes['en'])}{lead_sentence}"
 
-        root_children = ["header", "summary"]
+        verdict_titles = {
+            "en": "Bottom Line",
+            "hi": "मुख्य निष्कर्ष",
+            "bn": "মূল সারসংক্ষেপ",
+        }
+        verdict_label = verdict_titles.get(lang, "Bottom Line")
+
+        root_children = ["header", "verdict"]
         extra_lines: list[str] = [
             f"header = CardHeader({json.dumps(title, ensure_ascii=False)}, null)",
-            f"summary = MarkDownRenderer({json.dumps(prose_text, ensure_ascii=False)})",
+            f'verdict = Callout("info", {json.dumps(verdict_label, ensure_ascii=False)}, {json.dumps(lead_sentence, ensure_ascii=False)})',
         ]
+        if len(prose_sentences) > 1:
+            list_refs: list[str] = []
+            for s_idx, sent in enumerate(prose_sentences[:3], start=1):
+                item_id = f"pt_{s_idx}"
+                sec_name = (
+                    top_sources[s_idx - 1]["section"][:42]
+                    if s_idx - 1 < len(top_sources)
+                    else f"Key Rule {s_idx}"
+                )
+                list_refs.append(item_id)
+                extra_lines.append(
+                    f"{item_id} = ListItem({json.dumps(sec_name, ensure_ascii=False)}, {json.dumps(sent, ensure_ascii=False)})"
+                )
+            root_children.append("key_points")
+            extra_lines.append(f"key_points = ListBlock([{', '.join(list_refs)}])")
 
         if any(w in q_lower for w in ("compare", "versus", "vs", "difference", "तुलना", "পার্থক্য")):
             col_docs = [s["doc_name"] for s in top_sources]

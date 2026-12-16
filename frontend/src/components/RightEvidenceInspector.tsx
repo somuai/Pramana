@@ -2,13 +2,23 @@ import * as React from "react";
 import NumberFlow from "@number-flow/react";
 import { useGSAP } from "@gsap/react";
 import gsap from "gsap";
-import { Activity, BookOpen, ExternalLink, FileCheck2, PanelRightClose } from "lucide-react";
+import { motion } from "motion/react";
+import {
+  Activity,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  ExternalLink,
+  FileCheck2,
+  PanelRightClose,
+} from "lucide-react";
 import {
   VantaTabs,
   VantaTabsList,
   VantaTabsPanel,
   VantaTabsTab,
 } from "@/components/ui/vanta-tabs";
+import { EASE_OUT } from "@/lib/core-motion";
 import { formatDocTitle } from "@/lib/formatDocTitle";
 import { cn } from "@/lib/utils";
 import type { CitationChunk, PipelineTelemetry } from "@/types/pramana";
@@ -41,6 +51,11 @@ export function RightEvidenceInspector({
   const evidenceContainerRef = React.useRef<HTMLDivElement | null>(null);
   const telemetryContainerRef = React.useRef<HTMLDivElement | null>(null);
   const cardRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
+  const [expandedChunks, setExpandedChunks] = React.useState<Record<string, boolean>>({});
+
+  const toggleChunkExpand = (chunkId: string) => {
+    setExpandedChunks((prev) => ({ ...prev, [chunkId]: !prev[chunkId] }));
+  };
 
   // Scroll + 650ms GSAP cobalt border/tint spotlight pulse when clicking inline [1] citation
   useGSAP(
@@ -184,10 +199,23 @@ export function RightEvidenceInspector({
             citations.map((chunk, idx) => {
               const isHighlighted = chunk.chunk_id === activeChunkId;
               const humanTitle = formatDocTitle(chunk.doc_name);
+              const isExpanded = Boolean(expandedChunks[chunk.chunk_id]);
+              const isLong = chunk.content.length > 220;
+              const relevancePct = Math.max(
+                8,
+                Math.min(100, Math.round(chunk.rerank_score * 100)),
+              );
 
               return (
-                <div
+                <motion.div
                   key={chunk.chunk_id}
+                  initial={{ opacity: 0, y: 5 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{
+                    duration: 0.16,
+                    delay: Math.min(idx * 0.035, 0.14),
+                    ease: EASE_OUT,
+                  }}
                   data-chunk-id={chunk.chunk_id}
                   ref={(el) => {
                     cardRefs.current[chunk.chunk_id] = el;
@@ -252,24 +280,66 @@ export function RightEvidenceInspector({
                     </div>
                   </div>
 
-                  <p className="text-[12.5px] leading-[1.6] text-[#52525B] line-clamp-6 whitespace-pre-wrap">
-                    {chunk.content}
-                  </p>
-
-                  {/* Strictly restricted numeric telemetry footer in JetBrains Mono */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E6E4DF] pt-2 font-mono text-[10.5px] text-[#78716C] tabular-nums">
-                    <span>
-                      D {chunk.dense_rank !== null ? `#${chunk.dense_rank}` : "—"} ·
-                      L {chunk.lexical_rank !== null ? `#${chunk.lexical_rank}` : "—"}
-                    </span>
-                    <span>
-                      RRF {chunk.rrf_score.toFixed(4)} ·{" "}
-                      <span className="text-[#18181B] font-medium">
-                        {chunk.rerank_score.toFixed(3)}
-                      </span>
-                    </span>
+                  <div className="space-y-1">
+                    <p
+                      className={cn(
+                        "text-[12.5px] leading-[1.6] text-[#52525B] whitespace-pre-wrap",
+                        !isExpanded && "line-clamp-5",
+                      )}
+                    >
+                      {chunk.content}
+                    </p>
+                    {isLong && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleChunkExpand(chunk.chunk_id);
+                        }}
+                        className="inline-flex items-center gap-0.5 text-[11px] font-medium text-[#78716C] hover:text-[#1D4ED8] transition-colors cursor-pointer"
+                      >
+                        {isExpanded ? (
+                          <>
+                            <span>Show less</span>
+                            <ChevronUp className="h-3 w-3" />
+                          </>
+                        ) : (
+                          <>
+                            <span>Read full excerpt</span>
+                            <ChevronDown className="h-3 w-3" />
+                          </>
+                        )}
+                      </button>
+                    )}
                   </div>
-                </div>
+
+                  {/* Relevance hairline + strictly restricted numeric telemetry footer */}
+                  <div className="space-y-1.5 border-t border-[#E6E4DF] pt-2">
+                    <div className="h-[2px] w-full overflow-hidden rounded-full bg-[#F1EFEA]">
+                      <div
+                        style={{ width: `${relevancePct}%` }}
+                        className={cn(
+                          "h-full rounded-full transition-all duration-300",
+                          isHighlighted || idx === 0
+                            ? "bg-[#1D4ED8]"
+                            : "bg-[#78716C]/70",
+                        )}
+                      />
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[10.5px] text-[#78716C] tabular-nums">
+                      <span>
+                        D {chunk.dense_rank !== null ? `#${chunk.dense_rank}` : "—"} ·
+                        L {chunk.lexical_rank !== null ? `#${chunk.lexical_rank}` : "—"}
+                      </span>
+                      <span>
+                        RRF {chunk.rrf_score.toFixed(4)} ·{" "}
+                        <span className="text-[#18181B] font-medium">
+                          {chunk.rerank_score.toFixed(3)}
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                </motion.div>
               );
             })
           )}
