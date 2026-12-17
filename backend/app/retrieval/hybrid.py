@@ -123,8 +123,14 @@ def parse_enhancement_needles(needles: list[str]) -> list[tuple[str, str, str]]:
 def compute_stub_quality_multiplier(content: str, section_title: str = "") -> float:
     """Downrank withdrawn redirect stubs, errata change-logs, and sparse back-of-book index rows."""
     stripped = (content or "").strip()
-    if len(stripped) < 140:
+    if len(stripped) < 45:
         return 0.50
+    if len(stripped) < 140:
+        # Keep genuine concise policy sentences while still penalizing sparse index/TOC stubs.
+        prose_words = re.findall(r"\b[a-z\u0900-\u097F\u0980-\u09FF]{3,}\b", stripped)
+        has_sentence_prose = len(prose_words) >= 6 and bool(re.search(r"[.!?।]$", stripped))
+        if not has_sentence_prose:
+            return 0.50
 
     has_errata = len(_ERRATA_DATE_RE.findall(stripped)) >= 1
     if has_errata:

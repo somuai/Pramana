@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import re
 import unicodedata
 from abc import ABC, abstractmethod
@@ -292,11 +293,8 @@ class GeminiProvider(BaseLLMProvider):
         est_in = self.enforce_budget(
             system_prefix, user_prompt, max_output_tokens, token_budget
         )
-        max_stream_attempts = 3
+        max_stream_attempts = 4
         for attempt in range(1, max_stream_attempts + 1):
-            stream = await self._create_stream(
-                system_prefix, user_prompt, max_output_tokens
-            )
             tokens_in = est_in
             tokens_out = 0
             emitted_done = False
@@ -304,55 +302,63 @@ class GeminiProvider(BaseLLMProvider):
             flushed_lead = False
             stream_err: Exception | None = None
 
-            async for event in stream:
-                event_type = getattr(event, "event_type", None)
-                if event_type == "step.delta":
-                    delta = getattr(event, "delta", None)
-                    if getattr(delta, "type", None) == "text":
-                        txt = getattr(delta, "text", None)
-                        if txt:
-                            tokens_out += max(1, len(txt) // 4)
-                            if not flushed_lead:
-                                lead_buf.append(txt)
-                                if sum(len(x) for x in lead_buf) >= 32:
-                                    flushed_lead = True
-                                    yield LLMDelta(text="".join(lead_buf))
-                                    lead_buf.clear()
-                            else:
-                                yield LLMDelta(text=txt)
-                elif event_type == "interaction.completed":
-                    if not flushed_lead and lead_buf:
-                        flushed_lead = True
-                        yield LLMDelta(text="".join(lead_buf))
-                        lead_buf.clear()
-                    interaction = getattr(event, "interaction", None)
-                    usage = getattr(interaction, "usage", None)
-                    if usage is not None:
-                        tokens_in = int(
-                            getattr(usage, "total_input_tokens", None)
-                            or getattr(usage, "input_tokens", None)
-                            or tokens_in
-                        )
-                        tokens_out = int(
-                            getattr(usage, "total_output_tokens", None)
-                            or getattr(usage, "output_tokens", None)
-                            or tokens_out
-                        )
-                    emitted_done = True
-                    yield LLMDelta(tokens_in=tokens_in, tokens_out=tokens_out, done=True)
-                elif event_type == "error":
-                    err_obj = getattr(event, "error", None)
-                    stream_err = RuntimeError(f"Gemini stream error event: {err_obj or event}")
-                    break
+            try:
+                stream = await self._create_stream(
+                    system_prefix, user_prompt, max_output_tokens
+                )
+                async for event in stream:
+                    event_type = getattr(event, "event_type", None)
+                    if event_type == "step.delta":
+                        delta = getattr(event, "delta", None)
+                        if getattr(delta, "type", None) == "text":
+                            txt = getattr(delta, "text", None)
+                            if txt:
+                                tokens_out += max(1, len(txt) // 4)
+                                if not flushed_lead:
+                                    lead_buf.append(txt)
+                                    if sum(len(x) for x in lead_buf) >= 32:
+                                        flushed_lead = True
+                                        yield LLMDelta(text="".join(lead_buf))
+                                        lead_buf.clear()
+                                else:
+                                    yield LLMDelta(text=txt)
+                    elif event_type == "interaction.completed":
+                        if not flushed_lead and lead_buf:
+                            flushed_lead = True
+                            yield LLMDelta(text="".join(lead_buf))
+                            lead_buf.clear()
+                        interaction = getattr(event, "interaction", None)
+                        usage = getattr(interaction, "usage", None)
+                        if usage is not None:
+                            tokens_in = int(
+                                getattr(usage, "total_input_tokens", None)
+                                or getattr(usage, "input_tokens", None)
+                                or tokens_in
+                            )
+                            tokens_out = int(
+                                getattr(usage, "total_output_tokens", None)
+                                or getattr(usage, "output_tokens", None)
+                                or tokens_out
+                            )
+                        emitted_done = True
+                        yield LLMDelta(tokens_in=tokens_in, tokens_out=tokens_out, done=True)
+                    elif event_type == "error":
+                        err_obj = getattr(event, "error", None)
+                        stream_err = RuntimeError(f"Gemini stream error event: {err_obj or event}")
+                        break
+            except Exception as exc:
+                stream_err = exc if isinstance(exc, RuntimeError) else RuntimeError(str(exc))
 
             if stream_err is not None:
                 if not flushed_lead and attempt < max_stream_attempts:
+                    delay_s = round(0.70 * attempt + random.uniform(0.05, 0.35), 3)
                     logger.warning(
                         "gemini_stream_retry",
                         attempt=attempt,
+                        delay_s=delay_s,
                         error=str(stream_err),
                     )
-                    await asyncio.sleep(0.35 * attempt)
+                    await asyncio.sleep(delay_s)
                     continue
                 raise stream_err
 

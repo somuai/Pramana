@@ -393,3 +393,100 @@ async def test_contextualizer_ignores_duplicate_current_turn_in_history() -> Non
     )
     assert was_single is False
     assert rewritten_single == "What about SC-7(5), and compare both?"
+
+
+def test_short_policy_sentence_with_code_is_not_penalized_as_index_stub() -> None:
+    """Concise uploaded clauses (<140 chars) with complete sentence prose must not take 0.5x penalty."""
+    from app.retrieval.hybrid import compute_stub_quality_multiplier
+
+    concise_clause = "Code ZETA-STRESS-716a2c84 mandates a 42-minute recovery checkpoint for stress verification."
+    terse_index = "SC-7(4) BOUNDARY PROTECTION 325"
+    assert compute_stub_quality_multiplier(concise_clause) == 1.0
+    assert compute_stub_quality_multiplier(terse_index) <= 0.5
+
+
+@pytest.mark.asyncio
+async def test_gemini_stt_bad_audio_maps_to_value_error_not_500() -> None:
+    """Gemini 400 BadRequestError on corrupt audio must convert to ValueError (HTTP 400, never 500)."""
+    from app.voice.stt import STTService
+
+    class _FakeBadRequestError(Exception):
+        pass
+
+    class _BrokenInteractions:
+        async def create(self, **kwargs):
+            raise _FakeBadRequestError(
+                "Error code: 400 - {'error': {'message': 'Unable to process input: the file or media data is empty, corrupted, or malformed.', 'code': 'invalid_request'}}"
+            )
+
+    class _FakeAio:
+        interactions = _BrokenInteractions()
+
+    class _FakeClient:
+        aio = _FakeAio()
+
+    svc = STTService(provider="gemini", gemini_api_key="fake-key", preload=False)
+    svc._genai_client = _FakeClient()
+
+    with pytest.raises(ValueError, match="Could not decode microphone audio"):
+        await svc.transcribe_bytes(b"corrupt-audio", filename="bad.webm", lang_hint="en")
+
+
+@pytest.mark.asyncio
+async def test_gemini_stream_retries_pre_token_503_and_chat_http_maps_503() -> None:
+    """Prove Gemini stream retries transient error events before lead flush, and HTTP /api/chat returns 503 not 500."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+
+    from app.api.chat_http import ChatRequest, chat_endpoint
+    from app.core.config import get_settings
+    from app.generation.llm_gateway import GeminiProvider
+
+    provider = GeminiProvider(api_key="fake-key", model_id="gemini-3.5-flash-lite")
+
+    async def _err_stream():
+        yield SimpleNamespace(event_type="error", error={"code": "service_unavailable"})
+
+    async def _ok_stream():
+        yield SimpleNamespace(
+            event_type="step.delta",
+            delta=SimpleNamespace(type="text", text='root = Stack([md])\nmd = MarkDownRenderer("Recovered cleanly")'),
+        )
+        yield SimpleNamespace(event_type="interaction.completed", interaction=None)
+
+    calls = 0
+
+    async def _fake_create_stream(sys_p, user_p, max_tok):
+        nonlocal calls
+        calls += 1
+        return _err_stream() if calls == 1 else _ok_stream()
+
+    provider._create_stream = _fake_create_stream  # type: ignore[method-assign]
+    chunks: list[str] = []
+    async for d in provider.stream_openui("sys", "usr"):
+        if d.text:
+            chunks.append(d.text)
+    assert calls == 2
+    assert "Recovered cleanly" in "".join(chunks)
+
+    # Also verify exhausted RuntimeError in chat_endpoint returns 503 with Retry-After, never 500
+    fake_req = SimpleNamespace(
+        app=SimpleNamespace(
+            state=SimpleNamespace(
+                settings=get_settings(),
+                db_pool=None,
+                cache=None,
+                embedder=None,
+                reranker=None,
+                llm_provider=provider,
+                llm_providers={"gemini": provider},
+            )
+        )
+    )
+    with patch("app.api.chat_http.run_rag_pipeline", new=AsyncMock(side_effect=RuntimeError("overloaded"))):
+        from fastapi import HTTPException
+
+        with pytest.raises(HTTPException) as exc_info:
+            await chat_endpoint(fake_req, ChatRequest(query="hello"))
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.headers == {"Retry-After": "2"}

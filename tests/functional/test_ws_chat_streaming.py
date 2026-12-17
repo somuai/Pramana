@@ -111,6 +111,8 @@ async def test_ws_chat_barge_in_cancellation_and_pipeline_mode_override() -> Non
         while True:
             msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=30.0))
             header_frames.append(msg)
+            if msg.get("type") == "error":
+                pytest.fail(f"Unexpected WebSocket error frame: {msg}")
             if msg.get("type") == "done":
                 break
 
@@ -138,6 +140,8 @@ async def test_ws_chat_barge_in_cancellation_and_pipeline_mode_override() -> Non
             msg = json.loads(await asyncio.wait_for(ws.recv(), timeout=30.0))
             barge_frames.append(msg)
             mtype = msg.get("type")
+            if mtype == "error":
+                pytest.fail(f"Unexpected WebSocket error frame: {msg}")
             if mtype in ("audio_chunk", "ui_delta") and not barge_sent:
                 await ws.send(json.dumps({"type": "barge_in"}))
                 barge_sent = True

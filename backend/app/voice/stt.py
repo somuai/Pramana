@@ -406,14 +406,29 @@ class STTService:
         )
 
         # google-genai >= 3.8.0 Interactions API; zero deprecated sampling params.
-        interaction = await client.aio.interactions.create(
-            model=self.gemini_model,
-            input=[
-                {"type": "audio", "data": audio_b64, "mime_type": mime_type},
-                {"type": "text", "text": prompt},
-            ],
-            generation_config={"thinking_level": "minimal"},
-        )
+        try:
+            interaction = await client.aio.interactions.create(
+                model=self.gemini_model,
+                input=[
+                    {"type": "audio", "data": audio_b64, "mime_type": mime_type},
+                    {"type": "text", "text": prompt},
+                ],
+                generation_config={"thinking_level": "minimal"},
+            )
+        except Exception as exc:
+            err_msg = str(exc)
+            err_type = type(exc).__name__
+            if (
+                "400" in err_msg
+                or "invalid_request" in err_msg
+                or "BadRequest" in err_type
+                or "ClientError" in err_type
+            ):
+                logger.warning("gemini_stt_bad_audio", filename=filename, error=err_msg[:200])
+                raise ValueError(
+                    "Could not decode microphone audio. Please record clear speech and try again."
+                ) from exc
+            raise
 
         text = str(getattr(interaction, "output_text", "") or "").strip()
         if not text:

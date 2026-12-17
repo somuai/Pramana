@@ -51,6 +51,12 @@ async def chat_endpoint(
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except (RuntimeError, TimeoutError) as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"Upstream LLM service temporarily unavailable: {exc}",
+            headers={"Retry-After": "2"},
+        ) from exc
 
     return {
         "openui": res.openui_text,
