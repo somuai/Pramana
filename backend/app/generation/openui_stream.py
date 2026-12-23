@@ -12,7 +12,8 @@ from typing import Awaitable
 from app.generation.abstention import build_abstention_openui
 from app.retrieval.hybrid import RetrievedChunk
 
-_CITATION_RE = re.compile(r"\[([^\[\],\n]+?),\s*p\.\s*(\d+)\]")
+_PAGE_LABEL_PAT = r"(?:pp?\.|पृष्ठ|पृ\.|পৃষ্ঠা|পৃ\.)"
+_CITATION_RE = re.compile(rf"\[([^\[\],\n]+?),\s*{_PAGE_LABEL_PAT}\s*(\d+)\]")
 _MD_STRIP_RE = re.compile(r"[`*_~]+")
 _MULTI_SPACE_RE = re.compile(r"\s{2,}")
 
@@ -70,16 +71,16 @@ class CitationVerifier:
             # Never confuse OpenUI JSON string array literals (e.g. ["p. 325", "p. 325"]) with citations
             if inner.lstrip().startswith('"'):
                 return match.group(0)
-            # Only intercept brackets containing page references ("p. N" or "pp. N")
-            if not re.search(r"\bpp?\.\s*\d+", inner, flags=re.IGNORECASE):
+            # Only intercept brackets containing English or Indic page references ("p.", "pp.", "पृ.", "पृष्ठ", "পৃ.", "পৃষ্ঠা")
+            if not re.search(rf"{_PAGE_LABEL_PAT}\s*\d+", inner, flags=re.IGNORECASE):
                 return match.group(0)
 
             parts = [p.strip() for p in re.split(r"\s*;\s*", inner) if p.strip()]
             verified_out: list[str] = []
             for part in parts:
-                # Match "<doc_name>, p. 1" or "<doc_name>, pp. 1, 2"
+                # Match "<doc_name>, p. 1", "<doc_name>, pp. 1, 2", "<doc_name>, पृष्ठ 2", etc.
                 m = re.match(
-                    r"^(.+?),\s*pp?\.\s*(\d+(?:\s*[,&]\s*\d+)*)$",
+                    rf"^(.+?),\s*{_PAGE_LABEL_PAT}\s*(\d+(?:\s*[,&]\s*\d+)*)$",
                     part,
                     flags=re.IGNORECASE,
                 )

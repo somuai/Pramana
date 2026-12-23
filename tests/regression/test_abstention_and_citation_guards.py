@@ -162,3 +162,58 @@ def test_pure_greeting_handler_preserves_factual_abstention() -> None:
         assert greet_ui.startswith("root = Stack(")
         assert marker in greet_ui
         assert greet_tts
+
+
+def test_indic_localized_page_markers_verified_and_stripped_for_tts() -> None:
+    """Hindi (पृष्ठ, पृ.) and Bengali (পৃষ্ঠা, পৃ.) page citations must verify canonically and strip for TTS."""
+    from app.generation.openui_stream import CitationVerifier, strip_citations_for_tts
+    from app.retrieval.hybrid import RetrievedChunk
+
+    hi_chunk = RetrievedChunk(
+        chunk_id="c-hi",
+        document_id="d-hi",
+        doc_name="11_karmachari_avkash_vyay_niti.pdf",
+        page_number=2,
+        section_title="यात्रा भत्ता",
+        chunk_index=3,
+        content="दैनिक व्यय सीमा ₹3,500 प्रति दिन है।",
+        contextual_content="",
+        dense_rank=1,
+        lexical_rank=1,
+        rrf_score=0.03,
+        rerank_score=0.81,
+    )
+    bn_chunk = RetrievedChunk(
+        chunk_id="c-bn",
+        document_id="d-bn",
+        doc_name="14_cloud_vyay_vendor_guide.txt",
+        page_number=1,
+        section_title="বাজেট",
+        chunk_index=0,
+        content="৮০% খরচে সতর্কবার্তা।",
+        contextual_content="",
+        dense_rank=2,
+        lexical_rank=2,
+        rrf_score=0.025,
+        rerank_score=0.88,
+    )
+
+    verifier = CitationVerifier([hi_chunk, bn_chunk])
+    hi_text = (
+        "सीमा ₹3,500 है [11_karmachari_avkash_vyay_niti.pdf, पृष्ठ 2]। "
+        "बिल 15 दिनों में अपलोड करें [11_karmachari_avkash_vyay_niti.pdf, पृ. 2]।"
+    )
+    sanitized_hi = verifier.sanitize_text(hi_text)
+    assert "[11_karmachari_avkash_vyay_niti.pdf, p. 2]" in sanitized_hi
+    assert "पृष्ठ" not in sanitized_hi and "पृ." not in sanitized_hi
+    assert "11_karmachari" not in strip_citations_for_tts(hi_text)
+
+    bn_text = (
+        "সতর্কবার্তা ৮০% এ [14_cloud_vyay_vendor_guide.txt, পৃষ্ঠা 1]। "
+        "ভুল [14_cloud_vyay_vendor_guide.txt, পৃ. 9]।"
+    )
+    sanitized_bn = verifier.sanitize_text(bn_text)
+    assert "[14_cloud_vyay_vendor_guide.txt, p. 1]" in sanitized_bn
+    assert "পৃষ্ঠা" not in sanitized_bn and "পৃ." not in sanitized_bn
+    assert "[14_cloud_vyay_vendor_guide.txt, p. 9]" in verifier.stripped_citations
+    assert "14_cloud_vyay" not in strip_citations_for_tts(bn_text)

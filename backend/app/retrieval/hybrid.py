@@ -379,8 +379,9 @@ def reciprocal_rank_fusion(
     k: int = _RRF_K,
     top_n: int = 20,
     lexical_weight: float = 1.0,
+    max_per_doc: int | None = None,
 ) -> list[RetrievedChunk]:
-    """Fuse dense and lexical results via RRF with optional lexical needle boost."""
+    """Fuse dense and lexical results via RRF with optional needle boost and per-doc diversity cap."""
     merged: dict[str, dict] = {}
 
     for rank, row in enumerate(dense_rows, start=1):
@@ -411,14 +412,34 @@ def reciprocal_rank_fusion(
         entry["lexical_rank"] = rank
         entry["rrf_score"] += float(lexical_weight) / (k + rank)
 
-    ranked = sorted(
+    ordered = sorted(
         merged.values(),
         key=lambda item: (
             -item["rrf_score"],
             item["dense_rank"] if item["dense_rank"] is not None else 999,
             item["lexical_rank"] if item["lexical_rank"] is not None else 999,
         ),
-    )[:top_n]
+    )
+
+    if max_per_doc is not None and max_per_doc >= 1:
+        selected: list[dict] = []
+        overflow: list[dict] = []
+        doc_counts: dict[str, int] = {}
+        for item in ordered:
+            did = str(item["row"]["document_id"])
+            count = doc_counts.get(did, 0)
+            if count < max_per_doc:
+                selected.append(item)
+                doc_counts[did] = count + 1
+                if len(selected) >= top_n:
+                    break
+            else:
+                overflow.append(item)
+        if len(selected) < top_n:
+            selected.extend(overflow[: top_n - len(selected)])
+        ranked = selected
+    else:
+        ranked = ordered[:top_n]
 
     chunks: list[RetrievedChunk] = []
     for item in ranked:
@@ -678,15 +699,18 @@ async def hybrid_retrieve(
     # Balance speed and multi-code recall without saturating CPU ONNX threads
     needs_wide_cap = len(needles) >= 2 or bool(parse_enhancement_needles(needles))
     if pipeline_mode == "optimized":
-        rerank_cap = 14 if needs_wide_cap else 10
+        rerank_cap = 16 if needs_wide_cap else 12
     else:
         rerank_cap = 22 if needs_wide_cap else 18
+    # Prevent 1,000+ page reference PDFs from monopolizing every RRF shortlist slot over concise SOPs
+    per_doc_cap = 3 if (not document_ids or len(document_ids) > 1) else None
     fused = reciprocal_rank_fusion(
         dense_rows,
         lexical_rows,
         k=_RRF_K,
         top_n=rerank_cap,
         lexical_weight=lexical_weight,
+        max_per_doc=per_doc_cap,
     )
     t_ret_end = time.perf_counter()
     retrieval_ms = (t_ret_end - t_ret_start) * 1000.0

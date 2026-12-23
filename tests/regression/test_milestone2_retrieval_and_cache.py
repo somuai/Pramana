@@ -490,3 +490,34 @@ async def test_gemini_stream_retries_pre_token_503_and_chat_http_maps_503() -> N
             await chat_endpoint(fake_req, ChatRequest(query="hello"))
         assert exc_info.value.status_code == 503
         assert exc_info.value.headers == {"Retry-After": "2"}
+
+
+def test_rrf_per_doc_diversity_cap_prevents_large_pdf_crowding() -> None:
+    """A 1,000+ page doc must not crowd out a concise policy doc from the RRF shortlist."""
+    from app.retrieval.hybrid import reciprocal_rank_fusion
+
+    def _row(cid: str, doc_id: str, doc_name: str, page: int) -> dict:
+        return {
+            "id": cid,
+            "document_id": doc_id,
+            "doc_name": doc_name,
+            "page_number": page,
+            "section_title": "Section",
+            "chunk_index": page,
+            "content": "content",
+            "contextual_content": "content",
+        }
+
+    # 8 dense+lexical top hits from huge AWS PDF, followed by 1 concise FinOps policy hit
+    dense = [_row(f"aws-{i}", "doc-aws", "wellarchitected-framework.pdf", i) for i in range(1, 9)]
+    dense.append(_row("fin-1", "doc-finops", "03_cloud_finops_governance.pdf", 1))
+    lexical = list(dense)
+
+    without_cap = reciprocal_rank_fusion(dense, lexical, top_n=6, max_per_doc=None)
+    assert all(c.doc_name == "wellarchitected-framework.pdf" for c in without_cap)
+
+    with_cap = reciprocal_rank_fusion(dense, lexical, top_n=6, max_per_doc=3)
+    assert len(with_cap) == 6
+    assert any(c.doc_name == "03_cloud_finops_governance.pdf" for c in with_cap)
+    # First 3 slots honor max_per_doc=3, then concise doc enters before overflow refills slots 5-6
+    assert sum(1 for c in with_cap[:4] if c.doc_name == "wellarchitected-framework.pdf") == 3
