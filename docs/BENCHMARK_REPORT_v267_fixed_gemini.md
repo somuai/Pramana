@@ -127,3 +127,16 @@ Full table preserved verbatim in [`docs/BENCHMARK_REPORT_v107_bedrock.md`](./BEN
 - **`pytest -v --tb=short tests/regression/test_abstention_and_citation_guards.py tests/regression/test_milestone2_retrieval_and_cache.py tests/functional/test_deployment_and_isolation.py`:** **`23 passed, 1 warning in 128.48s`**
   - Covers deployment readiness, zero hardcoded secrets, document access validation & revocation, scope/model cache-key isolation, live dual-tenant (`19-day` vs `73-day`) isolation, live upload → prime → Tier-1 → delete → abstention invalidation, `documents.tenant_id` / RLS PoC gap tracking, Indic localized page-marker verification & TTS stripping, and RRF per-document diversity cap.
 - **Note on Container Runtime State:** Because local Docker Desktop hit a disk-full build error during the initial rebuild (subsequently resolved by reclaiming ~28.7 GB), `backend/app/generation/openui_stream.py` and `backend/app/retrieval/hybrid.py` were applied into the running `pramana-backend` container via `docker cp` and restarted prior to running all `23` tests and the `45`-case eval. Rebuilding with `docker compose up -d --build backend` bakes the exact same committed files into the image.
+
+---
+
+## 8. Live Visual Verification (`docs/screenshots/`)
+
+Captured from the live `http://localhost` workspace (`1440×900`, `v267`, **17 indexed documents**, `gemini · gemini-3.5-flash-lite`) with **`0` console errors** and **`0` failed HTTP requests**, including tightened vertical KPI card alignment (`frontend/src/index.css`):
+
+| Check | Screenshot | What It Proves |
+| :--- | :--- | :--- |
+| **RRF Diversity Cap (`en_07`)** | [`v267_en07_rrf_diversity.png`](./screenshots/v267_en07_rrf_diversity.png) | `Cloud FinOps Governance p. 1` highlighted **#1** (`RRF 0.0189 · 0.817`) ahead of `AWS Well-Architected Framework p. 1030` (`0.246`); `$350 / mo` & `$320 / mo` KPI cards aligned cleanly (`19 ms`, Tier-1 cache). |
+| **Indic Citations (`hi_03`)** | [`v267_hi03_indic_citations.png`](./screenshots/v267_hi03_indic_citations.png) | Canonical clickable `स्रोत देखें p. 2` + Source `#1` `कर्मचारी अवकाश एवं व्यय नीति p. 2` (`RRF 0.0189 · 0.811`); `₹3,500` & `₹1,500` verified (`4 ms`, Tier-1 cache). |
+| **Live Telemetry (`hi_03`)** | [`v267_hi03_telemetry.png`](./screenshots/v267_hi03_telemetry.png) | `v267 · HI`, `gemini · gemini-3.5-flash-lite · auto_only_gemini`, `Optimized · Tier-1 Exact`, `3.6 ms` total, `$0.0000`. |
+| **Stage-1 Abstention (`$0.00`)** | [`v267_stage1_abstention_mars.png`](./screenshots/v267_stage1_abstention_mars.png) | Standalone amber `Insufficient Verified Evidence` callout, **`Batch Size: 12`** confirming widened `rerank_cap=12`, `0 / 0` tokens, `$0.0000`. |

@@ -82,17 +82,21 @@
   box-shadow: none;
 }
 
-/* Prevent KPI cards (SnippetCardItem / IconText / BoldText) from truncating mid-word */
+/* Keep KPI cards (SnippetCardItem / IconText / BoldText) balanced with full-width labels */
 .pramana-openui-canvas .openui-small-card-block__row {
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 }
 
 .pramana-openui-canvas .openui-value-card {
-  align-items: flex-start;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 10px;
   background-color: #faf9f7;
   border: 1px solid #e6e4df;
   border-radius: 12px;
-  padding: 12px 14px;
+  padding: 14px 16px;
   transition: border-color 160ms ease, background-color 160ms ease;
 }
 
@@ -110,6 +114,16 @@
   overflow: visible;
 }
 
+.pramana-openui-canvas .openui-value-card__lhs {
+  width: 100%;
+  align-items: flex-start;
+}
+
+.pramana-openui-canvas .openui-value-card__lhs .openui-icon-text {
+  align-items: flex-start;
+  gap: 10px;
+}
+
 .pramana-openui-canvas .openui-value-card__lhs .openui-text-block__primary,
 .pramana-openui-canvas .openui-value-card__lhs .openui-text-block__secondary,
 .pramana-openui-canvas .openui-value-card__rhs .openui-text-block__primary,
@@ -117,13 +131,28 @@
   white-space: normal;
   overflow: visible;
   text-overflow: clip;
-  word-break: break-word;
+  word-break: normal;
+  overflow-wrap: break-word;
   line-height: 1.38;
 }
 
 .pramana-openui-canvas .openui-value-card__rhs {
   flex-shrink: 0;
-  max-width: 50%;
+  width: 100%;
+  max-width: 100%;
+  margin-left: 0;
+  justify-content: flex-start;
+  padding-top: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+.pramana-openui-canvas .openui-value-card__rhs-content,
+.pramana-openui-canvas .openui-value-card__rhs .openui-text-block,
+.pramana-openui-canvas .openui-value-card__rhs .openui-text-block--align-left {
+  width: 100%;
+  align-items: flex-start;
+  justify-content: flex-start;
+  text-align: left;
 }
 
 /* Keep Table inside reading column: nowrap Col 1 IDs, clean word-wrap on columns 2+ */
